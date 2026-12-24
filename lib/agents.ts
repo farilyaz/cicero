@@ -356,7 +356,7 @@ async function auditControls(ctx: Ctx, begin: (left: number) => () => void) {
 // 3. Second reviewer
 
 async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
-  const doubtful = ctx.state.findings.filter((f) => f.source === "agent" && !f.checked && ["NE", "O", "NC_MINOR", "NC_MAJOR"].includes(f.verdict));
+  const doubtful = ctx.state.findings.filter((f) => f.source === "agent" && !f.checked);
   const corpus = corpusOf(ctx);
   const tick = begin(doubtful.length);
   await pool(ctx, batches(doubtful, 4), async (group) => {
@@ -365,7 +365,7 @@ async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
     for (const id of new Set(group.flatMap((f) => f.evidence.map((e) => e.chunkId))))
       if (!chunks.some((c) => c.id === id)) { const c = corpus.chunks.find((x) => x.id === id); if (c) chunks.push(c); }
     const results = await judge(ctx, group, chunks, corpus,
-      `Another auditor reached the findings below. Act as an independent second reviewer: search the sources again for anything they missed, in either direction. Keep the finding if it stands, or correct it. Do not soften a finding without a quote that justifies it, and check that the severity fits.\n${group.map((f) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  First verdict: ${f.verdict}. ${f.comment} Gap: ${f.gap}`).join("\n")}`);
+      `Another auditor reached the findings below. Act as an independent second reviewer: search the sources again for anything they missed, in either direction. Keep the finding if it stands, or correct it. Do not soften a finding without a quote that justifies it, and check that the severity fits. A wrong pass does the most harm: for each C or O, look for any part of the requirement that no source shows, and for a requirement about the whole system, whether the system as a whole is shown rather than a few parts of it.\n${group.map((f) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  First verdict: ${f.verdict}. ${f.comment} Gap: ${f.gap}`).join("\n")}`);
     for (const f of group) {
       const r = results.get(f.id);
       if (r) { if (r.verdict !== f.verdict) store.note(ctx.state, "Second reviewer", `Changed ${f.ref} from ${verdicts[f.verdict].label} to ${verdicts[r.verdict].label}`); record(f, r); }
@@ -373,7 +373,7 @@ async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
       tick();
     }
   });
-  if (doubtful.length) store.note(ctx.state, "Second reviewer", "Re-examined every requirement that did not plainly conform");
+  if (doubtful.length) store.note(ctx.state, "Second reviewer", "Re-examined every requirement");
 }
 
 // 4. Questionnaire agent
