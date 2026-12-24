@@ -3,10 +3,13 @@ import { ArrowUp, Check, Square, Trash2, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { AssistantEvent } from "@/lib/assistant";
-import { call, refreshAll, useData } from "./client";
+import { refreshAll } from "./client";
 
 type Part = { type: "text"; text: string } | { type: "action"; label: string } | { type: "error"; text: string };
 type Message = { role: "user" | "assistant"; parts: Part[] };
+
+const SAVED = "cicero:chat";
+const plain = (m: Message) => ({ role: m.role, content: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "action" ? `[Done: ${p.label}]\n` : "")).join("").trim() });
 
 /** Bold, code and lists only. Rendered as React text, so model output can never inject HTML. */
 function Rich({ text }: { text: string }) {
@@ -21,14 +24,14 @@ function Rich({ text }: { text: string }) {
 export function Assistant({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const path = usePathname(), params = useSearchParams();
-  const { data: past } = useData<{ role: "user" | "assistant"; content: string }[]>("/api/assistant");
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { if (past) setMessages((m) => m ?? past.map((p) => ({ role: p.role, parts: [{ type: "text", text: p.content }] }))); }, [past]);
+  useEffect(() => { try { setMessages(JSON.parse(sessionStorage.getItem(SAVED) ?? "[]")); } catch { setMessages([]); } }, []);
+  useEffect(() => { if (messages && !busy) sessionStorage.setItem(SAVED, JSON.stringify(messages.slice(-40))); }, [messages, busy]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages]);
 
   const inAudit = /^\/audits\/(?!new)/.test(path);
@@ -50,7 +53,7 @@ export function Assistant({ onClose }: { onClose: () => void }) {
     setMessages((m) => [...(m ?? []), { role: "user", parts: [{ type: "text", text }] }, { role: "assistant", parts: [] }]);
     const control = (abort.current = new AbortController());
     try {
-      const res = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, page: `${path}?${params}` }), signal: control.signal });
+      const res = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, page: `${path}?${params}`, past: (messages ?? []).map(plain) }), signal: control.signal });
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? "Cicero couldn’t answer. Try again.");
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       for (let buffer = ""; ;) {
@@ -75,7 +78,7 @@ export function Assistant({ onClose }: { onClose: () => void }) {
     <aside aria-label="Assistant" className="fixed inset-0 z-30 flex flex-col border-line bg-white md:left-auto md:w-96 md:border-l md:max-[1200px]:shadow-xl min-[1200px]:static min-[1200px]:w-[360px] min-[1200px]:shrink-0">
       <header className="flex h-16 shrink-0 items-center gap-1 border-b border-line pl-5 pr-3">
         <h2 className="mr-auto font-semibold">Ask Cicero</h2>
-        {messages?.length ? <button className="btn btn-quiet px-2" title="Clear conversation" aria-label="Clear conversation" disabled={busy} onClick={() => call("/api/assistant", "DELETE").then(() => setMessages([]))}><Trash2 className="size-4" /></button> : null}
+        {messages?.length ? <button className="btn btn-quiet px-2" title="Clear conversation" aria-label="Clear conversation" disabled={busy} onClick={() => setMessages([])}><Trash2 className="size-4" /></button> : null}
         <button className="btn btn-quiet px-2" aria-label="Close assistant" onClick={onClose}><X className="size-4" /></button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm" aria-live="polite">

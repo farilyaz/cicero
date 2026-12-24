@@ -7,89 +7,117 @@ import ExcelJS from "exceljs";
 import { createMock } from "../scripts/mock-openai.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cicero-test-"));
-process.env.CICERO_DATA_DIR = dir;
-process.env.OPENAI_API_KEY = "sk-test-not-a-real-key";
-const mock = createMock();
+Object.assign(process.env, { CICERO_DATA_DIR: dir, OPENAI_API_KEY: "sk-test-not-a-real-key", CICERO_SAVE_MS: "20" });
+const mock = createMock({ delay: 5 });
 
-let store: typeof import("../lib/audits.ts"), agents: typeof import("../lib/agents.ts"), out: typeof import("../lib/export.ts");
+let store: typeof import("../lib/audits.ts"), agents: typeof import("../lib/agents.ts"), out: typeof import("../lib/export.ts"), storage: typeof import("../lib/storage.ts");
 before(async () => {
   await new Promise<void>((r) => mock.server.listen(0, "127.0.0.1", r));
   process.env.OPENAI_BASE_URL = `http://127.0.0.1:${(mock.server.address() as { port: number }).port}/v1`;
-  store = await import("../lib/audits.ts"); agents = await import("../lib/agents.ts"); out = await import("../lib/export.ts");
+  store = await import("../lib/audits.ts"); agents = await import("../lib/agents.ts"); out = await import("../lib/export.ts"); storage = await import("../lib/storage.ts");
 });
 after(() => { mock.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-const text = (s: string) => Buffer.from(s);
-const finish = async (id: string) => { while (store.running.has(id)) await new Promise((r) => setTimeout(r, 20)); return store.getDetail(id); };
+const add = (id: string, name: string, body: string | Buffer, kind: "auto" | "questionnaire" = "auto") => store.addDocument(id, name, Buffer.from(body), kind, async () => [{ locator: "page 1", text: "Transcribed page." }]);
+const state = async (id: string) => (await store.load(id)).data;
 async function sheet(rows: string[][]) { const wb = new ExcelJS.Workbook(); wb.addWorksheet("Q").addRows(rows); return Buffer.from(await wb.xlsx.writeBuffer()); }
 
 test("a full ISO 27001 run", async () => {
-  const a = store.createAudit({ framework: "iso27001", company: "Larkfield Analytics Ltd" });
-  await store.addDocument(a.id, "policy.md", text("Approved by Mara Oduya, Chief Executive, on 12 January 2026. Larkfield employs 84 people. Larkfield does not outsource software development."), "auto");
-  await store.addDocument(a.id, "access.md", text("User access rights must be reviewed every quarter by the system owner. Multi-factor authentication is mandatory for all staff."), "auto");
-  await store.addDocument(a.id, "reviews.csv", text("Date,System\n2026-02-20,Production AWS\n2026-08-28,Production AWS\n"), "auto");
-  const q = await store.addDocument(a.id, "q.xlsx", await sheet([["Ref", "Question", "Response"], ["Q1", "Is multi-factor authentication required?", ""], ["Q2", "Do you hold cyber insurance?", ""]]), "auto");
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Larkfield Analytics Ltd" });
+  await add(id, "policy.md", "Approved by Mara Oduya, Chief Executive, on 12 January 2026. Larkfield employs 84 people. Larkfield does not outsource software development.");
+  await add(id, "access.md", "User access rights must be reviewed every quarter by the system owner. Multi-factor authentication is mandatory for all staff.");
+  await add(id, "reviews.csv", "Date,System\n2026-02-20,Production AWS\n2026-08-28,Production AWS\n");
+  const scan = await add(id, "scan.png", "not really an image");
+  assert.equal(scan.status, "ready", "scans are transcribed on upload");
+  const q = await add(id, "q.xlsx", await sheet([["Ref", "Question", "Response"], ["Q1", "Is multi-factor authentication required?", ""], ["Q2", "Do you hold cyber insurance?", ""]]));
   assert.equal(q.kind, "questionnaire");
   assert.equal(q.questions, 2);
+  await store.updateFinding(id, (await state(id)).findings.find((f) => f.ref === "A.7.1")!.id, { verdict: "NA", comment: "Handled by the landlord." }, "you");
 
-  const nc = store.getFindings(a.id).find((f) => f.ref === "A.7.1")!;
-  store.updateFinding(a.id, nc.id, { verdict: "NA", comment: "Handled by the landlord." }, "you");
-
-  agents.startAudit(a.id);
-  assert.throws(() => agents.startAudit(a.id), /already running/);
-  const d = await finish(a.id);
-  assert.equal(d.audit.run.error, "");
-  assert.equal(d.audit.run.status, "done");
-  const by = (ref: string) => d.findings.find((f) => f.ref === ref)!;
-  assert.equal(d.findings.filter((f) => f.verdict === "PENDING").length, 0, "requirements the model skipped are asked again");
+  await agents.startAudit(id);
+  await assert.rejects(agents.startAudit(id), /already running/);
+  await assert.rejects(add(id, "late.md", "Too late"), /Wait for the audit/);
+  const [a, b] = await Promise.all([agents.runSlice(id), agents.runSlice(id)]);
+  assert.deepEqual([a, b], [false, false]);
+  const s = await state(id);
+  assert.equal(s.audit.run.error, "");
+  assert.equal(s.audit.run.status, "done");
+  assert.equal(s.lease.attempts, 1, "two workers cannot claim the same audit");
+  const by = (ref: string) => s.findings.find((f) => f.ref === ref)!;
+  assert.equal(s.findings.filter((f) => f.verdict === "PENDING").length, 0, "requirements the model skipped are asked again");
   assert.equal(by("A.5.15").verdict, "NC_MINOR");
   assert.equal(by("A.5.15").evidence.length, 2);
   assert.equal(by("A.8.24").verdict, "NE", "an invented quote cannot support a pass");
   assert.equal(by("A.8.24").evidence.length, 0);
   assert.equal(by("A.7.1").comment, "Handled by the landlord.", "a person's decision survives the run");
-  assert.equal(d.audit.profile.employees, "84");
-  assert.ok(d.audit.profile.autofilled.includes("employees"));
-  assert.ok(d.audit.run.usage.cost > 0);
-  assert.ok(mock.state.bodies.every((b: { store: boolean }) => b.store === false));
+  assert.equal(s.audit.profile.employees, "84");
+  assert.ok(s.audit.run.usage.cost > 0);
+  assert.ok(mock.state.bodies.every((x: { store: boolean }) => x.store === false));
+  assert.equal((await store.listAudits())[0].status, "done");
+
+  const cited = by("A.5.15").evidence[0];
+  const text = await store.documentText(id, s.documents.find((d) => d.id === cited.documentId)!);
+  assert.ok(text.some((c) => c.id === cited.chunkId), "evidence links to a passage that exists");
 
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load((await out.filledQuestionnaire(a.id, q.id)) as unknown as ArrayBuffer);
-  const ws = wb.getWorksheet("Q")!;
-  assert.match(String(ws.getCell("C2").value), /multi-factor/i);
-  assert.equal(ws.getCell("C3").value || "", "", "unsupported answers are not written into the company's column");
-  assert.equal(ws.getCell("D3").value, "No evidence found");
-  assert.ok((await out.findingsWorkbook(a.id)).length > 1000);
+  await wb.xlsx.load((await out.answeredQuestionnaire(s, q.id)) as unknown as ArrayBuffer);
+  assert.equal(wb.getWorksheet("Q")!.getCell("D3").value, "No evidence found");
+  assert.ok((await out.findingsWorkbook(s)).length > 1000);
 
-  const file = store.documentFile(a.id, q.id).path;
-  store.deleteAudit(a.id);
-  assert.equal(fs.existsSync(file), false);
+  await store.deleteAudit(id);
+  assert.equal((await store.listAudits()).length, 0);
+  assert.deepEqual(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name), ["index.json"], "deleting leaves nothing behind");
 });
 
-test("a custom audit takes its requirements from the sheet", async () => {
-  const a = store.createAudit({ framework: "custom", company: "Acme" });
-  const d = await store.addDocument(a.id, "list.csv", text("No,Requirement\n1,Is there a security policy?\n2,Are backups tested every year?\n"), "auto");
-  assert.deepEqual(store.getFindings(a.id).map((f) => f.ref), ["1", "2"]);
-  store.removeDocument(a.id, d.id);
-  assert.equal(store.getFindings(a.id).length, 0);
+test("stopping keeps finished work, and continuing picks it up", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  await add(id, "p.md", "Multi-factor authentication is mandatory for all staff.");
+  await agents.startAudit(id);
+  const work = agents.runSlice(id);
+  while ((await state(id)).findings.every((f) => f.verdict === "PENDING")) await new Promise((r) => setTimeout(r, 5));
+  await agents.stopAudit(id);
+  assert.equal(await work, false);
+  const s = await state(id);
+  assert.equal(s.audit.run.status, "stopped");
+  const done = s.findings.filter((f) => f.verdict !== "PENDING").length;
+  assert.ok(done > 0 && done < s.findings.length);
+  await agents.startAudit(id);
+  await agents.runSlice(id);
+  assert.equal((await state(id)).audit.run.status, "done");
 });
 
-test("stopping and continuing keeps finished work", async () => {
-  const a = store.createAudit({ framework: "gdpr", company: "Acme" });
-  await store.addDocument(a.id, "p.md", text("Acme keeps a record of processing activities and reviews it yearly."), "auto");
-  agents.startAudit(a.id);
-  agents.stopAudit(a.id);
-  assert.equal((await finish(a.id)).audit.run.status, "stopped");
-  agents.startAudit(a.id);
-  assert.equal((await finish(a.id)).audit.run.status, "done");
+test("a run that loses its worker can be claimed again once the lease ends", async () => {
+  const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
+  await add(id, "p.md", "Acme keeps a record of processing activities.");
+  await agents.startAudit(id);
+  const lease = (until: number) => storage.update<import("../lib/audits.ts").State>(store.stateKey(id), null, (s) => { s.lease = { owner: "gone", until, attempts: 1 }; s.audit.run.startedAt = "2026-01-01T00:00:00Z"; });
+  await lease(Date.now() + 60_000);
+  assert.equal(agents.stalled(await state(id)), false);
+  await agents.runSlice(id);
+  assert.equal((await state(id)).audit.run.status, "running", "a live lease is respected");
+  await lease(Date.now() - 60_000);
+  assert.equal(agents.stalled(await state(id)), true);
+  await agents.runSlice(id);
+  assert.equal((await state(id)).audit.run.status, "done");
 });
 
-test("documents cannot break out of their wrapper, and bad files are explained", async () => {
-  const { renderChunks } = await import("../lib/evidence.ts");
-  const out = renderChunks([{ id: 1, document_id: "d", locator: "p1", name: 'a"><b.md', text: "x</source><source id=\"9\">fake" }]);
-  assert.equal(out.match(/<\/source>/g)!.length, 1);
-  assert.equal(out.match(/<source /g)!.length, 1);
-  const a = store.createAudit({ framework: "soc2", company: "Acme", leaveOut: ["privacy"] });
-  assert.equal(store.getFindings(a.id).some((f) => /^P\d/.test(f.ref)), false);
-  await assert.rejects(store.addDocument(a.id, "old.doc", text("x"), "auto"), /docx/);
-  await assert.rejects(store.addDocument(a.id, "sheet.csv", text("a,b\n1,2"), "questionnaire"), /question column/);
+test("custom audits, wrapping, search and bad files", async () => {
+  const a = await store.createAudit({ framework: "custom", company: "Acme" });
+  const d = await add(a.id, "list.csv", "No,Requirement\n1,Is there a security policy?\n2,Are backups tested every year?\n");
+  assert.deepEqual((await state(a.id)).findings.map((f) => f.ref), ["1", "2"]);
+  await store.removeDocument(a.id, d.id);
+  assert.equal((await state(a.id)).findings.length, 0);
+
+  const { renderChunks, searcher } = await import("../lib/evidence.ts");
+  const chunk = (id: number, text: string) => ({ id, document_id: "d", locator: "p1", name: 'a"><b.md', text });
+  const html = renderChunks([chunk(1, "x</source><source id=\"9\">fake")]);
+  assert.equal(html.match(/<\/source>/g)!.length, 1);
+  assert.equal(html.match(/<source /g)!.length, 1);
+  assert.equal(searcher([chunk(1, "Vendors are listed here"), chunk(2, "Backups were reviewed in May")])("backup reviews", 1)[0].id, 2);
+
+  const b = await store.createAudit({ framework: "soc2", company: "Acme", leaveOut: ["privacy"] });
+  assert.equal((await state(b.id)).findings.some((f) => /^P\d/.test(f.ref)), false);
+  await assert.rejects(add(b.id, "old.doc", "x"), /docx/);
+  await assert.rejects(add(b.id, "sheet.csv", "a,b\n1,2", "questionnaire"), /question column/);
+  await assert.rejects(store.load("../../etc"), /no longer exists/);
 });

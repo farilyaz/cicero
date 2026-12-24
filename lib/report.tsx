@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { ComponentProps, ReactNode } from "react";
 import { Document, Font, Image, Page, Path, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
-import * as store from "./audits.ts";
+import type { State } from "./audits.ts";
 import { getFramework } from "./frameworks/index.ts";
 import { closingTopics, countVerdicts, openingTopics, outcomeOf, outcomes, verdicts, type Attendee, type Finding, type Outcome, type Verdict } from "./types.ts";
 
@@ -103,9 +103,7 @@ function Requirement({ f }: { f: Finding }) {
   );
 }
 
-export async function renderReport(id: string): Promise<Buffer> {
-  const { audit, findings, documents } = store.getDetail(id);
-  const logos = store.getLogos(id);
+export async function renderReport({ audit, findings, documents, logos }: State): Promise<Buffer> {
   const fw = getFramework(audit.framework)!;
   const p = audit.profile;
   const standard = fw.kind === "iso" ? `${fw.name.replace("ISO/IEC", "ISO")} (${fw.system})` : fw.name;

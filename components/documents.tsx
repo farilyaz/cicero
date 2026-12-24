@@ -7,6 +7,7 @@ import { ErrorNote } from "./marks";
 import type { Viewing } from "./workspace";
 
 const accept = ".pdf,.docx,.xlsx,.csv,.txt,.md,.pptx,.png,.jpg,.jpeg,.webp";
+const DIRECT = 4_000_000, LIMIT = 30 * 1024 * 1024;
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
 export function Documents({ data, reload, view }: { data: AuditDetail; reload: () => Promise<void>; view: (v: Viewing) => void }) {
@@ -19,9 +20,20 @@ export function Documents({ data, reload, view }: { data: AuditDetail; reload: (
   async function upload(files: File[], kind = "auto") {
     setErrors([]); setQueue(files.map((f) => f.name));
     for (const f of files) {
-      const form = new FormData();
-      form.set("file", f); form.set("kind", kind);
-      try { await call(`/api/audits/${audit.id}/documents`, "POST", form); } catch (e) { setErrors((x) => [...x, `${f.name}: ${(e as Error).message}`]); }
+      const url = `/api/audits/${audit.id}`;
+      try {
+        if (f.size > LIMIT) throw new Error("Files must be smaller than 30 MB.");
+        if (f.size > DIRECT && !["localhost", "127.0.0.1"].includes(location.hostname)) {
+          // Vercel caps request size, so large files go through temporary storage and are deleted once read.
+          const { uploadPresigned } = await import("@vercel/blob/client");
+          const b = await uploadPresigned(`uploads/${audit.id}/${crypto.randomUUID()}`, f, { access: "private", handleUploadUrl: `${url}/upload`, contentType: "application/octet-stream" });
+          await call(`${url}/documents`, "POST", { pathname: b.pathname, name: f.name, kind });
+        } else {
+          const form = new FormData();
+          form.set("file", f); form.set("kind", kind);
+          await call(`${url}/documents`, "POST", form);
+        }
+      } catch (e) { setErrors((x) => [...x, `${f.name}: ${(e as Error).message}`]); }
       setQueue((q) => q.slice(1));
       await reload();
     }
@@ -36,7 +48,7 @@ export function Documents({ data, reload, view }: { data: AuditDetail; reload: (
         onDrop={(e) => { e.preventDefault(); setOver(false); if (!locked && !queue.length) void upload([...e.dataTransfer.files]); }}
         className={`rounded-lg border-2 border-dashed px-6 py-8 text-center ${over ? "border-tyrian bg-tyrian-tint" : "border-line"}`}>
         <p className="font-medium">{queue.length ? `Reading ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop policies, records and question sheets here"}</p>
-        <p className="mt-1 text-sm text-soft">PDF, Word, Excel, CSV, PowerPoint, text and scanned images, up to 40 MB each</p>
+        <p className="mt-1 text-sm text-soft">PDF, Word, Excel, CSV, PowerPoint, text and scanned images, up to 30 MB each. Cicero keeps the text, not the files.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           {([["auto", "Upload files", accept, Upload], ["questionnaire", "Upload question sheet", ".xlsx,.csv", Sheet]] as const).map(([kind, label, types, Icon]) => (
             <label key={kind} className={`btn cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-tyrian ${kind === "auto" ? "btn-primary" : ""} ${locked || queue.length ? "pointer-events-none opacity-50" : ""}`}>
@@ -56,7 +68,6 @@ export function Documents({ data, reload, view }: { data: AuditDetail; reload: (
                 <button className="block max-w-full truncate text-left font-medium hover:underline" onClick={() => view({ documentId: d.id })}>{d.name}</button>
                 <p className="text-sm text-soft">{[d.docType || (d.kind === "questionnaire" ? "Question sheet" : ""), d.questions ? `${d.questions} questions` : "", size(d.size)].filter(Boolean).join(", ")}</p>
                 {d.summary ? <p className="mt-1 max-w-prose text-sm">{d.summary}</p> : null}
-                {d.status === "needs_ocr" ? <p className="mt-1 text-sm text-warn">This is a scan. Cicero will transcribe it when the audit runs.</p> : null}
                 {d.error ? <p className="mt-1 text-sm text-fail">{d.error}</p> : null}
               </div>
               <button className="btn btn-quiet px-2" disabled={locked || !!queue.length} aria-label={`Remove ${d.name}`} title="Remove" onClick={() => { if (confirm(`Remove ${d.name} from this audit?`)) void remove(d.id); }}><Trash2 className="size-4" /></button>

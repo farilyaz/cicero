@@ -19,11 +19,15 @@ export type Finding = {
   /** Who set the current verdict. Reruns never overwrite "you" or "assistant". */
   source: "" | "agent" | "you" | "assistant";
   agentVerdict: Verdict; updatedAt: string;
+  /** Set once the second reviewer has looked, so a continued run does not look twice. */
+  checked?: boolean;
+  /** The question sheet this requirement came from, in custom audits. */
+  documentId?: string;
 };
 
 export type Doc = {
-  id: string; auditId: string; name: string; kind: "evidence" | "questionnaire"; size: number;
-  status: "ready" | "needs_ocr" | "failed"; error: string; pages: number; chars: number;
+  id: string; auditId: string; /** Position, used to number passages. */ no: number; name: string; kind: "evidence" | "questionnaire"; size: number;
+  status: "ready" | "failed"; error: string; pages: number; chars: number;
   docType: string; summary: string; createdAt: string; questions: number;
 };
 
@@ -110,7 +114,7 @@ export const stageInfo: Record<StageKey, { agent: string; doing: string }> = {
 export type Stage = { key: StageKey; status: "waiting" | "working" | "done" | "skipped"; done: number; total: number };
 export type Usage = { input: number; cached: number; output: number; cost: number; calls: number };
 export type Run = {
-  status: "idle" | "running" | "done" | "stopped" | "failed" | "interrupted";
+  status: "idle" | "running" | "done" | "stopped" | "failed";
   stages: Stage[]; startedAt: string; finishedAt: string; error: string; usage: Usage;
 };
 export const emptyUsage: Usage = { input: 0, cached: 0, output: 0, cost: 0, calls: 0 };
@@ -123,7 +127,7 @@ export type Audit = {
   conclusion: Conclusion | null; createdAt: string; updatedAt: string; logos: { body: boolean; company: boolean };
 };
 export type Counts = Record<Verdict, number>;
-export type AuditListItem = Audit & { counts: Counts; documents: number };
+export type AuditListItem = { id: string; company: string; framework: string; auditType: string; status: Run["status"]; counts: Counts; createdAt: string };
 export type Activity = { id: number; at: string; actor: string; text: string };
 export type AuditDetail = { audit: Audit; findings: Finding[]; documents: Doc[]; questions: Question[]; activity: Activity[] };
 

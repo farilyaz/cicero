@@ -10,7 +10,7 @@ import { useData } from "./client";
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { data: audits } = useData<AuditListItem[]>("/api/audits", (l) => l.some((a) => a.run.status === "running"));
+  const { data: audits } = useData<AuditListItem[]>("/api/audits");
   const [open, setOpen] = useState(false);
   useEffect(() => { setOpen(window.innerWidth >= 1200 && localStorage.getItem("cicero:panel") !== "closed"); }, []);
   const toggle = (v: boolean) => { setOpen(v); localStorage.setItem("cicero:panel", v ? "open" : "closed"); };
@@ -35,7 +35,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <li key={a.id}>
                   <Link href={`/audits/${a.id}`} aria-current={here ? "page" : undefined} className="block rounded-md px-3 py-2 hover:bg-wash aria-[current]:bg-tyrian-tint">
                     <span className="block truncate text-sm font-medium">{a.company}</span>
-                    <span className="block text-xs text-soft">{frameworks.find((f) => f.id === a.framework)?.short}{a.run.status === "running" ? <span className="pulse font-medium text-tyrian">, running</span> : null}</span>
+                    <span className="block text-xs text-soft">{frameworks.find((f) => f.id === a.framework)?.short}{a.status === "running" ? <span className="pulse font-medium text-tyrian">, running</span> : null}</span>
                   </Link>
                 </li>
               );

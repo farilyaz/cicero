@@ -23,7 +23,7 @@ export function Workspace({ id }: { id: string }) {
   const [asking, setAsking] = useState(false);
   const status = data?.audit.run.status;
   const before = useRef(status);
-  // The sidebar polls separately, so tell it when a run ends.
+  // The sidebar does not poll, so tell it when a run ends.
   useEffect(() => { if (before.current === "running" && status !== "running") refreshAll(); before.current = status; }, [status]);
 
   if (error && !data) return <div className="space-y-4 p-8"><ErrorNote>{error}</ErrorNote><Link className="btn" href="/">Back to audits</Link></div>;
@@ -42,7 +42,7 @@ export function Workspace({ id }: { id: string }) {
     setProblem(""); setAsking(false);
     try { await call(`/api/audits/${id}/run`, method); if (method === "POST") go("overview"); refreshAll(); } catch (e) { setProblem((e as Error).message); }
   };
-  const resumable = ["stopped", "failed", "interrupted"].includes(audit.run.status);
+  const resumable = ["stopped", "failed"].includes(audit.run.status);
 
   return (
     <div className="mx-auto max-w-5xl px-5 pb-16 md:px-10">

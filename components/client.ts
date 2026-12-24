@@ -29,7 +29,7 @@ export function useData<T>(url: string, pollWhile?: (d: T) => boolean) {
   const poll = !!data && !!pollWhile?.(data);
   useEffect(() => {
     if (!poll) return;
-    const t = setInterval(load, 1500);
+    const t = setInterval(load, 4000);
     return () => clearInterval(t);
   }, [poll, load]);
   return { data, error, reload: load };

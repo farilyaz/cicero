@@ -4,7 +4,7 @@ import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
 
 export type Part = { locator: string; text: string };
-export type ParsedQuestion = { sheet: string; row: number; answerCol: number | null; ref: string; question: string; given: string };
+export type ParsedQuestion = { sheet: string; row: number; ref: string; question: string; given: string };
 export type Parsed = { parts: Part[]; pages: number; needsOcr: boolean; questions: ParsedQuestion[] };
 
 export const imageTypes: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
@@ -101,7 +101,7 @@ export function findQuestions(wb: ExcelJS.Workbook): ParsedQuestion[] {
       const cell = row.getCell(head.q);
       if (cell.isMerged && cell.master.address !== cell.address) continue;
       out.push({
-        sheet: ws.name, row: r, answerCol: head.a, question,
+        sheet: ws.name, row: r, question,
         ref: head.ref ? cellText(row.getCell(head.ref)) : "", given: head.a ? cellText(row.getCell(head.a)) : "",
       });
     }

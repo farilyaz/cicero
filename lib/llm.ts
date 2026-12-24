@@ -1,6 +1,5 @@
 import OpenAI from "openai";
 import { z } from "zod";
-import { get, run } from "./db.ts";
 import type { Usage } from "./types.ts";
 
 /** USD per million tokens, from OpenAI's pricing page in December 2026. */
@@ -11,21 +10,15 @@ export const models = {
 } as const;
 export type ModelId = keyof typeof models;
 
-const setting = (key: string) => get<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)?.value ?? "";
-export function saveSetting(key: string, value: string) {
-  run("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value);
-}
-
-export const envKey = () => process.env.OPENAI_API_KEY?.trim() ?? "";
-export const apiKey = () => envKey() || setting("openai_key");
-export const modelId = () => setting("model") || process.env.CICERO_MODEL || "gpt-6-luna";
+export const apiKey = () => process.env.OPENAI_API_KEY?.trim() ?? "";
+export const modelId = () => process.env.CICERO_MODEL?.trim() || "gpt-6-luna";
 
 export class UserError extends Error {}
 
 export function client(): OpenAI {
   const key = apiKey();
-  if (!key) throw new UserError("Add your OpenAI API key in Settings first.");
-  return new OpenAI({ apiKey: key, maxRetries: 6, timeout: 180_000 });
+  if (!key) throw new UserError("OPENAI_API_KEY isn’t set. Add it in Vercel, then redeploy.");
+  return new OpenAI({ apiKey: key, maxRetries: 5, timeout: 90_000 });
 }
 
 export function costOf(model: string, u: { input: number; cached: number; output: number }) {
@@ -67,8 +60,8 @@ export async function ask<T extends z.ZodType>(o: {
 export function explain(e: unknown): string {
   if (e instanceof UserError) return e.message;
   if (e instanceof OpenAI.APIError) {
-    if (e.status === 401) return "OpenAI rejected the API key. Check it in Settings.";
-    if (e.status === 403 || e.status === 404) return `This key can’t use the model ${modelId()}. Choose another in Settings.`;
+    if (e.status === 401) return "OpenAI rejected the API key. Replace OPENAI_API_KEY in Vercel, then redeploy.";
+    if (e.status === 403 || e.status === 404) return `This key can’t use the model ${modelId()}. Set CICERO_MODEL to one it can use.`;
     if (e.status === 429) return e.code === "insufficient_quota"
       ? "Your OpenAI account has no credit left. Add credit, then continue the audit."
       : "OpenAI’s rate limit was reached. Wait a minute, then continue the audit.";

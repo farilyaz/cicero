@@ -27,8 +27,8 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
   return (
     <div className="space-y-10">
       {run.error ? <ErrorNote>{run.error}</ErrorNote> : null}
-      {run.status === "interrupted" ? <ErrorNote>Cicero was closed while this audit was running. Continue it to pick up where it stopped.</ErrorNote> : null}
-      {run.status === "running" || run.status === "stopped" || run.status === "failed" || run.status === "interrupted" ? (
+      {run.status === "running" ? <p className="text-sm text-soft">This runs on the server. You can close the page and come back.</p> : null}
+      {run.status === "running" || run.status === "stopped" || run.status === "failed" ? (
         <ol className="divide-y divide-line rounded-lg border border-line">
           {run.stages.map((s) => (
             <li key={s.key} className={`flex items-center gap-3 px-4 py-3 ${s.status === "waiting" || s.status === "skipped" ? "text-soft" : ""}`}>

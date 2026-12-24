@@ -16,7 +16,7 @@ export function Questionnaires({ data, view, go }: { data: AuditDetail; view: (v
   if (!sheets.length) return (
     <div className="max-w-prose">
       <h2 className="text-lg font-semibold">No question sheets yet</h2>
-      <p className="mt-1 text-soft">Upload an Excel or CSV file of questions. Cicero answers each one from the documents, checks any answers the company already gave, and lets you download the completed sheet.</p>
+      <p className="mt-1 text-soft">Upload an Excel or CSV file of questions. Cicero answers each one from the documents, checks any answers the company already gave, and lets you download a completed sheet.</p>
       <button className="btn btn-primary mt-4" onClick={() => go("documents")}>Upload question sheet</button>
     </div>
   );

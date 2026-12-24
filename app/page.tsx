@@ -7,7 +7,7 @@ import { frameworks } from "@/lib/frameworks";
 import { outcomeOf, outcomes, type AuditListItem } from "@/lib/types";
 
 export default function Home() {
-  const { data, error } = useData<AuditListItem[]>("/api/audits", (l) => l.some((a) => a.run.status === "running"));
+  const { data, error } = useData<AuditListItem[]>("/api/audits");
   if (error) return <div className="p-8"><ErrorNote>{error}</ErrorNote></div>;
   if (!data) return null;
   if (!data.length) return (
@@ -31,11 +31,11 @@ export default function Home() {
               <Link href={`/audits/${a.id}`} className="grid gap-x-8 gap-y-3 px-2 py-5 hover:bg-wash sm:grid-cols-[1fr_minmax(0,300px)] sm:items-center">
                 <div className="min-w-0">
                   <h2 className="truncate text-lg font-semibold">{a.company}</h2>
-                  <p className="text-sm text-soft">{frameworks.find((f) => f.id === a.framework)?.name}, {a.auditType.toLowerCase()}. {a.documents} {a.documents === 1 ? "file" : "files"}.</p>
+                  <p className="text-sm text-soft">{frameworks.find((f) => f.id === a.framework)?.name}, {a.auditType.toLowerCase()}</p>
                 </div>
                 <div>
                   <ResultBar counts={a.counts} />
-                  <p className="mt-1.5 text-sm">{a.run.status === "running" ? <span className="pulse font-medium text-tyrian">Running, {total - a.counts.PENDING} of {total} assessed</span> : a.counts.PENDING === total ? <span className="text-soft">Not started</span> : outcomes[outcomeOf(a.counts)].title}</p>
+                  <p className="mt-1.5 text-sm">{a.status === "running" ? <span className="pulse font-medium text-tyrian">Running</span> : a.counts.PENDING === total ? <span className="text-soft">Not started</span> : outcomes[outcomeOf(a.counts)].title}</p>
                 </div>
               </Link>
             </li>

@@ -1,9 +1,8 @@
 import type OpenAI from "openai";
 import { z } from "zod";
 import * as store from "./audits.ts";
-import { startAudit, stopAudit } from "./agents.ts";
-import { all, run } from "./db.ts";
-import { renderChunks, search } from "./evidence.ts";
+import { kick, startAudit, stopAudit } from "./agents.ts";
+import { renderChunks, searcher } from "./evidence.ts";
 import { frameworks, getFramework } from "./frameworks/index.ts";
 import { UserError, client, explain, modelId } from "./llm.ts";
 import { auditTypes, countVerdicts, outcomeOf, outcomes, profileFields, verdicts, type Finding, type Verdict } from "./types.ts";
@@ -20,52 +19,50 @@ type Send = (e: AssistantEvent) => void;
 const auditId = z.string().describe("Audit id, from the page or list_audits");
 const verdictKeys = Object.keys(verdicts).filter((v) => v !== "PENDING") as [Verdict, ...Verdict[]];
 const brief = (f: Finding) => ({ ref: f.ref, title: f.title, verdict: f.verdict, comment: f.comment, gap: f.gap, recommendation: f.recommendation, set_by: f.source, evidence: f.evidence.map((e) => `${e.document}, ${e.locator}: ${e.quote}`) });
-const byRef = (id: string, ref: string) => {
+const byRef = async (id: string, ref: string) => {
   const norm = (s: string) => s.toLowerCase().replace(/^annex\s*/, "").replace(/\s/g, "");
-  const f = store.getFindings(id).find((x) => norm(x.ref) === norm(ref));
+  const f = (await store.load(id)).data.findings.find((x) => norm(x.ref) === norm(ref));
   if (!f) throw new UserError(`No requirement ${ref} in this audit. Annex A controls start with "A.".`);
   return f;
 };
 
-function tool<T extends z.ZodType>(description: string, schema: T, label: (a: z.infer<T>) => string | null, exec: (a: z.infer<T>, send: Send) => unknown) {
+function tool<T extends z.ZodType>(description: string, schema: T, label: (a: z.infer<T>) => string | null, exec: (a: z.infer<T>, send: Send, origin: string) => unknown) {
   return { description, schema, label, exec };
 }
 
 const tools = {
-  list_audits: tool("List every audit with its progress and results.", z.object({}), () => null, () =>
-    store.listAudits().map((a) => ({ id: a.id, company: a.company, standard: getFramework(a.framework)!.name, type: a.auditType, run: a.run.status, documents: a.documents, counts: a.counts, outcome: outcomes[outcomeOf(a.counts)].title }))),
-  get_audit: tool("Get one audit: details, documents, counts, conclusion and progress.", z.object({ audit_id: auditId }), () => null, ({ audit_id }) => {
-    const d = store.getDetail(audit_id);
+  list_audits: tool("List every audit with its progress and results.", z.object({}), () => null, async () =>
+    (await store.listAudits()).map((a) => ({ id: a.id, company: a.company, standard: getFramework(a.framework)!.name, type: a.auditType, run: a.status, counts: a.counts, outcome: outcomes[outcomeOf(a.counts)].title }))),
+  get_audit: tool("Get one audit: details, documents, counts, conclusion and progress.", z.object({ audit_id: auditId }), () => null, async ({ audit_id }) => {
+    const d = await store.getDetail(audit_id);
     return { ...d.audit, standard: getFramework(d.audit.framework)!.name, counts: countVerdicts(d.findings), outcome: outcomes[outcomeOf(countVerdicts(d.findings))], documents: d.documents.map(({ id, name, docType, summary, status, error, questions }) => ({ id, name, docType, summary, status, error, questions })) };
   }),
-  list_findings: tool("List findings, optionally only certain verdicts.", z.object({ audit_id: auditId, verdicts: z.array(z.enum(verdictKeys)).nullable() }), () => "Read the findings", ({ audit_id, verdicts: v }) =>
-    store.getFindings(audit_id).filter((f) => !v?.length || v.includes(f.verdict as (typeof v)[number])).map((f) => ({ ref: f.ref, title: f.title, verdict: f.verdict, gap: f.gap || f.comment.slice(0, 160) }))),
-  get_finding: tool("Get one requirement in full, with its evidence.", z.object({ audit_id: auditId, ref: z.string() }), (a) => `Read ${a.ref}`, (a) => ({ question: byRef(a.audit_id, a.ref).question, ...brief(byRef(a.audit_id, a.ref)) })),
-  search_documents: tool("Search the text of the uploaded documents.", z.object({ audit_id: auditId, query: z.string() }), (a) => `Searched documents for “${a.query}”`, (a) =>
-    renderChunks(search(a.audit_id, a.query, 8)) || "Nothing found."),
-  create_audit: tool("Create a new audit and open it.", z.object({ standard: z.enum(frameworks.map((f) => f.id) as [string, ...string[]]), company: z.string(), audit_type: z.enum(auditTypes as [string, ...string[]]).nullable() }), (a) => `Created an audit for ${a.company}`, (a, send) => {
-    const audit = store.createAudit({ framework: a.standard, company: a.company, auditType: a.audit_type ?? undefined }, "Assistant");
+  list_findings: tool("List findings, optionally only certain verdicts.", z.object({ audit_id: auditId, verdicts: z.array(z.enum(verdictKeys)).nullable() }), () => "Read the findings", async ({ audit_id, verdicts: v }) =>
+    (await store.load(audit_id)).data.findings.filter((f) => !v?.length || v.includes(f.verdict as (typeof v)[number])).map((f) => ({ ref: f.ref, title: f.title, verdict: f.verdict, gap: f.gap || f.comment.slice(0, 160) }))),
+  get_finding: tool("Get one requirement in full, with its evidence.", z.object({ audit_id: auditId, ref: z.string() }), (a) => `Read ${a.ref}`, async (a) => { const f = await byRef(a.audit_id, a.ref); return { question: f.question, ...brief(f) }; }),
+  search_documents: tool("Search the text of the uploaded documents.", z.object({ audit_id: auditId, query: z.string() }), (a) => `Searched documents for “${a.query}”`, async (a) =>
+    renderChunks(searcher(await store.allText((await store.load(a.audit_id)).data))(a.query, 8)) || "Nothing found."),
+  create_audit: tool("Create a new audit and open it.", z.object({ standard: z.enum(frameworks.map((f) => f.id) as [string, ...string[]]), company: z.string(), audit_type: z.enum(auditTypes as [string, ...string[]]).nullable() }), (a) => `Created an audit for ${a.company}`, async (a, send) => {
+    const audit = await store.createAudit({ framework: a.standard, company: a.company, auditType: a.audit_type ?? undefined }, "Assistant");
     send({ type: "navigate", path: `/audits/${audit.id}` });
     return { id: audit.id, next: "The user now needs to upload documents on the Documents tab." };
   }),
-  start_audit: tool("Start or continue the audit agents. Runs in the background and spends API credit.", z.object({ audit_id: auditId }), () => "Started the audit", (a) => { startAudit(a.audit_id, "Assistant"); return "Started."; }),
-  stop_audit: tool("Stop a running audit. It can be continued later.", z.object({ audit_id: auditId }), () => "Stopped the audit", (a) => { stopAudit(a.audit_id); return "Stopping."; }),
-  update_finding: tool("Change a requirement's verdict or text. Use only when the user asks for that change. Null keeps the current value.", z.object({ audit_id: auditId, ref: z.string(), verdict: z.enum(verdictKeys).nullable(), comment: z.string().nullable(), gap: z.string().nullable(), recommendation: z.string().nullable() }), (a) => `Updated ${a.ref}`, (a) => {
-    const f = byRef(a.audit_id, a.ref);
-    store.updateFinding(a.audit_id, f.id, { verdict: a.verdict ?? undefined, comment: a.comment ?? undefined, gap: a.gap ?? undefined, recommendation: a.recommendation ?? undefined }, "assistant");
-    return brief(byRef(a.audit_id, a.ref));
+  start_audit: tool("Start or continue the audit agents. Runs in the background and spends API credit.", z.object({ audit_id: auditId }), () => "Started the audit", async (a, _, origin) => { await startAudit(a.audit_id, "Assistant"); await kick(origin, a.audit_id); return "Started."; }),
+  stop_audit: tool("Stop a running audit. It can be continued later.", z.object({ audit_id: auditId }), () => "Stopped the audit", async (a) => { await stopAudit(a.audit_id); return "Stopped."; }),
+  update_finding: tool("Change a requirement's verdict or text. Use only when the user asks for that change. Null keeps the current value.", z.object({ audit_id: auditId, ref: z.string(), verdict: z.enum(verdictKeys).nullable(), comment: z.string().nullable(), gap: z.string().nullable(), recommendation: z.string().nullable() }), (a) => `Updated ${a.ref}`, async (a) => {
+    const f = await byRef(a.audit_id, a.ref);
+    await store.updateFinding(a.audit_id, f.id, { verdict: a.verdict ?? undefined, comment: a.comment ?? undefined, gap: a.gap ?? undefined, recommendation: a.recommendation ?? undefined }, "assistant");
+    return brief(await byRef(a.audit_id, a.ref));
   }),
-  update_details: tool("Fill in report details such as scope, address, lead auditor or dates.", z.object({ audit_id: auditId, fields: z.array(z.object({ field: z.enum(profileFields.map(([k]) => k) as unknown as [string, ...string[]]), value: z.string() })) }), (a) => `Updated ${a.fields.map((f) => profileFields.find(([k]) => k === f.field)![1].toLowerCase()).join(", ")}`, (a) => {
-    store.updateAudit(a.audit_id, { profile: Object.fromEntries(a.fields.map((f) => [f.field, f.value])) });
-    store.log(a.audit_id, "Assistant", "Updated report details");
+  update_details: tool("Fill in report details such as scope, address, lead auditor or dates.", z.object({ audit_id: auditId, fields: z.array(z.object({ field: z.enum(profileFields.map(([k]) => k) as unknown as [string, ...string[]]), value: z.string() })) }), (a) => `Updated ${a.fields.map((f) => profileFields.find(([k]) => k === f.field)![1].toLowerCase()).join(", ")}`, async (a) => {
+    await store.updateAudit(a.audit_id, { profile: Object.fromEntries(a.fields.map((f) => [f.field, f.value])) }, "Assistant");
     return "Saved.";
   }),
-  open_page: tool("Take the user to a page. Tab and ref apply to the audit page only.", z.object({ page: z.enum(["audits", "new_audit", "settings", "audit"]), audit_id: z.string().nullable(), tab: z.enum(["overview", "documents", "requirements", "questionnaires", "report"]).nullable(), ref: z.string().nullable().describe("Requirement to open, e.g. A.5.15") }), () => null, (a, send) => {
+  open_page: tool("Take the user to a page. Tab and ref apply to the audit page only.", z.object({ page: z.enum(["audits", "new_audit", "settings", "audit"]), audit_id: z.string().nullable(), tab: z.enum(["overview", "documents", "requirements", "questionnaires", "report"]).nullable(), ref: z.string().nullable().describe("Requirement to open, e.g. A.5.15") }), () => null, async (a, send) => {
     if (a.page !== "audit") { send({ type: "navigate", path: { audits: "/", new_audit: "/audits/new", settings: "/settings" }[a.page] }); return "Opened."; }
     if (!a.audit_id) throw new UserError("audit_id is needed to open an audit.");
-    store.getAudit(a.audit_id);
     const q = new URLSearchParams({ tab: a.ref ? "requirements" : a.tab ?? "overview" });
-    if (a.ref) q.set("open", String(byRef(a.audit_id, a.ref).id));
+    if (a.ref) q.set("open", String((await byRef(a.audit_id, a.ref)).id));
     send({ type: "navigate", path: `/audits/${a.audit_id}?${q}` });
     return "Opened.";
   }),
@@ -87,17 +84,13 @@ const instructions = `You are Cicero, the assistant inside an audit tool. You si
 - Be brief: a few sentences, or a short list. Cite references and file names. Use plain Markdown without tables or headings.
 Verdict codes: ${Object.entries(verdicts).map(([k, v]) => `${k} = ${v.label}`).join(", ")}.`;
 
-export const history = () => all<{ role: "user" | "assistant"; content: string }>("SELECT role, content FROM (SELECT * FROM messages ORDER BY id DESC LIMIT 40) ORDER BY id");
-export const clearHistory = () => run("DELETE FROM messages");
-const remember = (role: string, content: string) => run("INSERT INTO messages(role, content, at) VALUES(?,?,?)", role, content, new Date().toISOString());
+export type Turn = { role: "user" | "assistant"; content: string };
 
-export async function chat(message: string, page: string, send: Send, signal: AbortSignal) {
+export async function chat(message: string, past: Turn[], page: string, origin: string, send: Send, signal: AbortSignal) {
   let said = "";
-  const did: string[] = [];
   try {
     const openai = client();
-    const input: OpenAI.Responses.ResponseInput = history().slice(-16).map((m) => ({ role: m.role, content: m.content }));
-    remember("user", message);
+    const input: OpenAI.Responses.ResponseInput = past.slice(-16).map((m) => ({ role: m.role, content: m.content }));
     input.push({ role: "user", content: `${message}\n\n[The user is looking at: ${page}]` });
     for (let turn = 0; turn < 10; turn++) {
       const stream = await openai.responses.create({
@@ -120,9 +113,9 @@ export async function chat(message: string, page: string, send: Send, signal: Ab
           const t = tools[call.name as keyof typeof tools] as ReturnType<typeof tool> | undefined;
           if (!t) throw new UserError("Unknown tool.");
           const args = t.schema.parse(JSON.parse(call.arguments));
-          result = await t.exec(args, send);
+          result = await t.exec(args, send, origin);
           const label = t.label(args);
-          if (label) { did.push(label); send({ type: "action", label }); }
+          if (label) send({ type: "action", label });
           if (changes.has(call.name)) send({ type: "refresh" });
         } catch (e) { result = { error: explain(e) }; }
         input.push({ type: "function_call_output", call_id: call.call_id, output: typeof result === "string" ? result : JSON.stringify(result) });
@@ -132,7 +125,5 @@ export async function chat(message: string, page: string, send: Send, signal: Ab
   } catch (e) {
     if (!signal.aborted) send({ type: "error", text: explain(e) });
   }
-  if (said.trim()) remember("assistant", said.trim());
-  else if (did.length) remember("assistant", `Done: ${did.join("; ")}.`);
   send({ type: "done" });
 }

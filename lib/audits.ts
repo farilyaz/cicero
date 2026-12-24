@@ -1,98 +1,91 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
-import { all, dataDir, get, run, transaction } from "./db.ts";
+import type { Chunk } from "./evidence.ts";
 import { getFramework, type Requirement } from "./frameworks/index.ts";
-import { extOf, parseFile } from "./parse-files.ts";
 import { UserError } from "./llm.ts";
+import { parseFile, type Part } from "./parse-files.ts";
+import { readJson, remove, update, writeJson } from "./storage.ts";
 import {
-  type Activity, type Audit, type AuditDetail, type AuditListItem, type Conclusion, type Doc, type Evidence, type Finding,
-  type Profile, type Question, type Run, type Verdict, auditTypes, countVerdicts, emptyProfile, idleRun, profileFields, verdicts,
+  type Audit, type AuditDetail, type AuditListItem, type Activity, type Doc, type Finding, type Profile, type Question, type Verdict,
+  auditTypes, countVerdicts, emptyProfile, idleRun, profileFields, verdicts,
 } from "./types.ts";
 
-type Row = Record<string, string | number | null>;
+/** Everything about one audit except document text, kept in a single file so each change is one write. */
+export type State = {
+  audit: Omit<Audit, "logos">; findings: Finding[]; documents: Doc[]; questions: Question[]; activity: Activity[];
+  logos: { body: string | null; company: string | null }; seq: number;
+  /** Who is running the audit right now, and until when that claim holds. */
+  lease: { owner: string; until: number; attempts: number };
+};
+
+const INDEX = "index.json";
+const ID = /^[0-9a-f]{8}$/;
+export const stateKey = (id: string) => { if (!ID.test(id)) throw new UserError("That audit no longer exists."); return `audits/${id}/state.json`; };
+const textKey = (id: string, doc: string) => `audits/${id}/text/${doc}.json`;
 const now = () => new Date().toISOString();
-const live = globalThis as unknown as { __ciceroRuns?: Map<string, AbortController> };
-/** Audits running in this process. A run marked running but missing here was cut off by a restart. */
-export const running = (live.__ciceroRuns ??= new Map());
+const gone = () => new UserError("That audit no longer exists.");
 
-function toAudit(r: Row): Audit {
-  const state = JSON.parse(r.run as string) as Run;
-  if (state.status === "running" && !running.has(r.id as string)) state.status = "interrupted";
-  return {
-    id: r.id as string, framework: r.framework as string, auditType: r.audit_type as string, company: r.company as string,
-    profile: { ...emptyProfile, ...JSON.parse(r.profile as string) }, run: state,
-    conclusion: r.conclusion ? (JSON.parse(r.conclusion as string) as Conclusion) : null,
-    createdAt: r.created_at as string, updatedAt: r.updated_at as string,
-    logos: { body: !!r.logo_body, company: !!r.logo_company },
-  };
+export async function load(id: string) {
+  const s = await readJson<State>(stateKey(id));
+  if (!s) throw gone();
+  return s;
 }
-const toFinding = (r: Row): Finding => ({
-  id: r.id as number, auditId: r.audit_id as string, ref: r.ref as string, section: r.section as string, title: r.title as string,
-  question: r.question as string, verdict: r.verdict as Verdict, comment: r.comment as string, gap: r.gap as string,
-  recommendation: r.recommendation as string, evidence: JSON.parse(r.evidence as string) as Evidence[],
-  source: r.source as Finding["source"], agentVerdict: r.agent_verdict as Verdict, updatedAt: r.updated_at as string,
+
+export function note(s: State, actor: string, text: string) {
+  s.activity.unshift({ id: ++s.seq, at: now(), actor, text });
+  s.activity.length = Math.min(s.activity.length, 60);
+}
+
+/** All changes made outside a run go through here. A run is the only writer while it works. */
+async function edit(id: string, change: (s: State) => void): Promise<State> {
+  const r = await update<State>(stateKey(id), null, (s) => {
+    if (s.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before making changes.");
+    change(s);
+    s.audit.updatedAt = now();
+  });
+  if (!r) throw gone();
+  return r.data;
+}
+
+const summary = (s: State): AuditListItem => ({
+  id: s.audit.id, company: s.audit.company, framework: s.audit.framework, auditType: s.audit.auditType,
+  status: s.audit.run.status, counts: countVerdicts(s.findings), createdAt: s.audit.createdAt,
 });
-const toDoc = (r: Row): Doc => ({
-  id: r.id as string, auditId: r.audit_id as string, name: r.name as string, kind: r.kind as Doc["kind"], size: r.size as number,
-  status: r.status as Doc["status"], error: r.error as string, pages: r.pages as number, chars: r.chars as number,
-  docType: r.doc_type as string, summary: r.summary as string, createdAt: r.created_at as string, questions: (r.questions as number) ?? 0,
+export const syncIndex = (s: State) => update<AuditListItem[]>(INDEX, [], (list) => {
+  const i = list.findIndex((a) => a.id === s.audit.id);
+  if (i >= 0) list[i] = summary(s); else list.unshift(summary(s));
 });
-const toQuestion = (r: Row): Question => ({
-  id: r.id as number, documentId: r.document_id as string, sheet: r.sheet as string, row: r.row as number, ref: r.ref as string,
-  question: r.question as string, given: r.given as string, answer: r.answer as string, status: r.status as Question["status"],
-  evidence: JSON.parse(r.evidence as string) as Evidence[],
-});
+export const listAudits = async () => (await readJson<AuditListItem[]>(INDEX))?.data ?? [];
 
-export function getAudit(id: string): Audit {
-  const row = get<Row>("SELECT * FROM audits WHERE id = ?", id);
-  if (!row) throw new UserError("That audit no longer exists.");
-  return toAudit(row);
+export function detail(s: State): AuditDetail {
+  return { audit: { ...s.audit, logos: { body: !!s.logos.body, company: !!s.logos.company } }, findings: s.findings, documents: s.documents, questions: s.questions, activity: s.activity };
 }
-export const getFindings = (id: string) => all<Row>("SELECT * FROM findings WHERE audit_id = ? ORDER BY id", id).map(toFinding);
-export const getDocuments = (id: string) =>
-  all<Row>("SELECT d.*, (SELECT count(*) FROM questions q WHERE q.document_id = d.id) questions FROM documents d WHERE audit_id = ? ORDER BY created_at, name", id).map(toDoc);
-export const getQuestions = (id: string) => all<Row>("SELECT * FROM questions WHERE audit_id = ? ORDER BY id", id).map(toQuestion);
-export const getActivity = (id: string, limit = 60) => all<Activity>("SELECT id, at, actor, text FROM activity WHERE audit_id = ? ORDER BY id DESC LIMIT ?", id, limit);
+export const getDetail = async (id: string) => detail((await load(id)).data);
 
-export const getDetail = (id: string): AuditDetail => ({
-  audit: getAudit(id), findings: getFindings(id), documents: getDocuments(id), questions: getQuestions(id), activity: getActivity(id),
-});
-
-export function listAudits(): AuditListItem[] {
-  return all<Row>("SELECT * FROM audits ORDER BY created_at DESC").map((r) => ({
-    ...toAudit(r),
-    counts: countVerdicts(all<{ verdict: Verdict }>("SELECT verdict FROM findings WHERE audit_id = ?", r.id)),
-    documents: get<{ n: number }>("SELECT count(*) n FROM documents WHERE audit_id = ?", r.id)!.n,
-  }));
+function addRequirements(s: State, list: Requirement[], documentId?: string) {
+  for (const r of list) s.findings.push({ ...blank, id: ++s.seq, auditId: s.audit.id, ...r, documentId });
 }
+export const blank = { verdict: "PENDING", agentVerdict: "PENDING", comment: "", gap: "", recommendation: "", evidence: [], source: "", updatedAt: "", checked: false } satisfies Partial<Finding>;
 
-export function log(auditId: string, actor: string, text: string) {
-  run("INSERT INTO activity(audit_id, at, actor, text) VALUES(?,?,?,?)", auditId, now(), actor, text);
-}
-const touch = (id: string) => run("UPDATE audits SET updated_at = ? WHERE id = ?", now(), id);
-
-function insertRequirements(auditId: string, list: Requirement[], documentId: string | null) {
-  for (const r of list)
-    run("INSERT INTO findings(audit_id, document_id, ref, section, title, question) VALUES(?,?,?,?,?,?)", auditId, documentId, r.ref, r.section, r.title, r.question);
-}
-
-export function createAudit(o: { framework: string; company: string; auditType?: string; leaveOut?: string[]; profile?: Partial<Profile> }, actor = "You"): Audit {
+export async function createAudit(o: { framework: string; company: string; auditType?: string; leaveOut?: string[]; profile?: Partial<Profile> }, actor = "You") {
   const f = getFramework(o.framework);
   if (!f) throw new UserError("Unknown standard.");
-  const company = o.company?.trim();
+  const company = String(o.company ?? "").trim().slice(0, 200);
   if (!company) throw new UserError("Enter the company name.");
   const out = (f.optional ?? []).filter((x) => o.leaveOut?.includes(x.key));
-  const id = crypto.randomUUID().slice(0, 8);
   const at = now();
-  transaction(() => {
-    run("INSERT INTO audits(id, framework, audit_type, company, profile, run, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)",
-      id, f.id, o.auditType && auditTypes.includes(o.auditType) ? o.auditType : auditTypes[0], company.slice(0, 200),
-      JSON.stringify({ ...emptyProfile, ...cleanProfile(o.profile ?? {}) }), JSON.stringify(idleRun), at, at);
-    insertRequirements(id, f.requirements.filter((r) => !out.some((x) => x.test(r))), null);
-    log(id, actor, `Created the ${f.short} audit for ${company}`);
-  });
-  return getAudit(id);
+  const s: State = {
+    audit: {
+      id: crypto.randomBytes(4).toString("hex"), framework: f.id, auditType: o.auditType && auditTypes.includes(o.auditType) ? o.auditType : auditTypes[0],
+      company, profile: { ...emptyProfile, ...cleanProfile(o.profile ?? {}) }, run: idleRun, conclusion: null, createdAt: at, updatedAt: at,
+    },
+    findings: [], documents: [], questions: [], activity: [], logos: { body: null, company: null }, seq: 0, lease: { owner: "", until: 0, attempts: 0 },
+  };
+  addRequirements(s, f.requirements.filter((r) => !out.some((x) => x.test(r))));
+  note(s, actor, `Created the ${f.short} audit for ${company}`);
+  await writeJson(stateKey(s.audit.id), s, null);
+  await syncIndex(s);
+  return detail(s).audit;
 }
 
 function cleanProfile(p: Partial<Profile>): Partial<Profile> {
@@ -103,111 +96,104 @@ function cleanProfile(p: Partial<Profile>): Partial<Profile> {
   return out;
 }
 
-export function updateAudit(id: string, o: { company?: string; auditType?: string; profile?: Partial<Profile> }, autofill = false) {
-  const audit = getAudit(id);
-  const patch = cleanProfile(o.profile ?? {});
-  const profile = { ...audit.profile, ...patch };
-  profile.autofilled = autofill
-    ? [...new Set([...audit.profile.autofilled, ...Object.keys(patch)])]
-    : audit.profile.autofilled.filter((k) => !(k in patch) || patch[k as "scope"] === audit.profile[k as "scope"]);
-  const type = o.auditType && auditTypes.includes(o.auditType) ? o.auditType : audit.auditType;
-  run("UPDATE audits SET company = ?, audit_type = ?, profile = ?, updated_at = ? WHERE id = ?", o.company?.trim().slice(0, 200) || audit.company, type, JSON.stringify(profile), now(), id);
-  return getAudit(id);
+export function setProfile(s: State, p: Partial<Profile>, autofill = false) {
+  const old = s.audit.profile, patch = cleanProfile(p);
+  s.audit.profile = {
+    ...old, ...patch,
+    autofilled: autofill ? [...new Set([...old.autofilled, ...Object.keys(patch)])] : old.autofilled.filter((k) => !(k in patch) || patch[k as "scope"] === old[k as "scope"]),
+  };
 }
 
-export function deleteAudit(id: string) {
-  getAudit(id);
-  running.get(id)?.abort();
-  run("DELETE FROM audits WHERE id = ?", id);
-  fs.rmSync(path.join(dataDir, "files", id), { recursive: true, force: true });
+export async function updateAudit(id: string, o: { company?: string; auditType?: string; profile?: Partial<Profile> }, actor = "You") {
+  let renamed = false;
+  const s = await edit(id, (s) => {
+    const company = o.company?.trim().slice(0, 200) || s.audit.company;
+    const type = o.auditType && auditTypes.includes(o.auditType) ? o.auditType : s.audit.auditType;
+    renamed = company !== s.audit.company || type !== s.audit.auditType;
+    Object.assign(s.audit, { company, auditType: type });
+    setProfile(s, o.profile ?? {});
+    note(s, actor, "Updated report details");
+  });
+  if (renamed) await syncIndex(s);
 }
 
-export const saveRun = (id: string, r: Run) => run("UPDATE audits SET run = ?, updated_at = ? WHERE id = ?", JSON.stringify(r), now(), id);
-export const saveConclusion = (id: string, c: Conclusion | null) => run("UPDATE audits SET conclusion = ? WHERE id = ?", c && JSON.stringify(c), id);
+export async function deleteAudit(id: string) {
+  const { data: s } = await load(id);
+  await remove([stateKey(id), ...s.documents.map((d) => textKey(id, d.id))]);
+  await update<AuditListItem[]>(INDEX, [], (list) => { list.splice(0, list.length, ...list.filter((a) => a.id !== id)); });
+}
 
-export function updateFinding(auditId: string, findingId: number, o: { verdict?: Verdict; comment?: string; gap?: string; recommendation?: string }, source: "you" | "assistant") {
-  const row = get<Row>("SELECT * FROM findings WHERE id = ? AND audit_id = ?", findingId, auditId);
-  if (!row) throw new UserError("That requirement no longer exists.");
-  const f = toFinding(row);
+export async function updateFinding(id: string, findingId: number, o: { verdict?: Verdict; comment?: string; gap?: string; recommendation?: string }, source: "you" | "assistant") {
   if (o.verdict && !(o.verdict in verdicts)) throw new UserError("Unknown verdict.");
-  const text = (v: string | undefined, old: string) => (typeof v === "string" ? v.trim().slice(0, 4000) : old);
-  const verdict = o.verdict ?? f.verdict;
-  run("UPDATE findings SET verdict = ?, comment = ?, gap = ?, recommendation = ?, source = ?, updated_at = ? WHERE id = ?",
-    verdict, text(o.comment, f.comment), text(o.gap, f.gap), text(o.recommendation, f.recommendation), verdict === "PENDING" ? "" : source, now(), findingId);
-  const actor = source === "you" ? "You" : "Assistant";
-  log(auditId, actor, verdict !== f.verdict ? `Changed ${f.ref} from ${verdicts[f.verdict].label} to ${verdicts[verdict].label}` : `Edited ${f.ref}`);
-  touch(auditId);
+  let changed = false;
+  const s = await edit(id, (s) => {
+    const f = s.findings.find((x) => x.id === findingId);
+    if (!f) throw new UserError("That requirement no longer exists.");
+    const before = f.verdict;
+    f.verdict = o.verdict ?? f.verdict;
+    for (const k of ["comment", "gap", "recommendation"] as const) if (typeof o[k] === "string") f[k] = o[k].trim().slice(0, 4000);
+    f.source = f.verdict === "PENDING" ? "" : source;
+    f.updatedAt = now();
+    changed = before !== f.verdict;
+    note(s, source === "you" ? "You" : "Assistant", changed ? `Changed ${f.ref} from ${verdicts[before].label} to ${verdicts[f.verdict].label}` : `Edited ${f.ref}`);
+  });
+  if (changed) await syncIndex(s);
 }
 
-export function saveAgentFinding(findingId: number, o: { verdict: Verdict; comment: string; gap: string; recommendation: string; evidence: Evidence[] }) {
-  // The source check stops a run from overwriting a change made while it was working.
-  run(`UPDATE findings SET verdict = ?, agent_verdict = ?, comment = ?, gap = ?, recommendation = ?, evidence = ?, source = 'agent', updated_at = ?
-       WHERE id = ? AND source NOT IN ('you','assistant')`,
-    o.verdict, o.verdict, o.comment, o.gap, o.recommendation, JSON.stringify(o.evidence), now(), findingId);
-}
-
-export async function addDocument(auditId: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire"): Promise<Doc> {
-  const audit = getAudit(auditId);
-  if (running.has(auditId)) throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
-  const id = crypto.randomUUID().slice(0, 12);
+/** Reads the file, keeps its text and lets the file itself go. */
+export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer) => Promise<Part[]>): Promise<Doc> {
+  const { data: before } = await load(id);
+  if (before.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
   const safe = path.basename(name).slice(0, 200) || "file";
-  const custom = audit.framework === "custom";
   const parsed = await parseFile(safe, bytes, kind);
-  const dir = path.join(dataDir, "files", auditId);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  // Stored under a generated name, so an uploaded file name never becomes a path.
-  const file = path.join(dir, `${id}.${extOf(safe).replace(/[^a-z0-9]/g, "")}`);
-  fs.writeFileSync(file, bytes, { mode: 0o600 });
-  transaction(() => {
-    const chars = parsed.parts.reduce((n, p) => n + p.text.length, 0);
-    const empty = !parsed.needsOcr && !chars && !parsed.questions.length;
-    run("INSERT INTO documents(id, audit_id, name, kind, size, path, status, error, pages, chars, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-      id, auditId, safe, parsed.kind, bytes.length, file, empty ? "failed" : parsed.needsOcr ? "needs_ocr" : "ready", empty ? "No text found in this file." : "", parsed.pages, chars, now());
-    saveChunks(auditId, id, parsed.needsOcr ? [] : parsed.parts);
-    for (const q of parsed.questions)
-      run("INSERT INTO questions(audit_id, document_id, sheet, row, answer_col, ref, question, given) VALUES(?,?,?,?,?,?,?,?)", auditId, id, q.sheet, q.row, q.answerCol, q.ref, q.question, q.given);
-    if (custom && parsed.kind === "questionnaire")
-      insertRequirements(auditId, parsed.questions.map((q, i) => ({ ref: q.ref || `Q${i + 1}`, section: q.sheet, title: q.question.length > 90 ? q.question.slice(0, 87) + "…" : q.question, question: q.question })), id);
-    log(auditId, "You", `Added ${safe}${parsed.questions.length ? ` with ${parsed.questions.length} questions` : ""}`);
-    touch(auditId);
+  const parts = parsed.needsOcr ? await transcribe(safe, bytes) : parsed.parts;
+  const docId = crypto.randomBytes(6).toString("hex");
+  const chars = parts.reduce((n, p) => n + p.text.length, 0);
+  const doc: Doc = {
+    id: docId, auditId: id, no: 0, name: safe, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
+    error: chars || parsed.questions.length ? "" : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
+  };
+  if (parts.length) await writeJson(textKey(id, docId), parts, null);
+  try {
+    await edit(id, (s) => {
+      doc.no = ++s.seq;
+      s.documents.push(doc);
+      for (const q of parsed.questions) s.questions.push({ id: ++s.seq, documentId: docId, ...q, answer: "", status: "", evidence: [] });
+      if (s.audit.framework === "custom" && parsed.kind === "questionnaire")
+        addRequirements(s, parsed.questions.map((q, i) => ({ ref: q.ref || `Q${i + 1}`, section: q.sheet, title: q.question.length > 90 ? q.question.slice(0, 87) + "…" : q.question, question: q.question })), docId);
+      note(s, "You", `Added ${safe}${parsed.questions.length ? ` with ${parsed.questions.length} questions` : ""}`);
+    });
+  } catch (e) { await remove([textKey(id, docId)]); throw e; }
+  return doc;
+}
+
+export async function removeDocument(id: string, docId: string) {
+  await edit(id, (s) => {
+    const doc = s.documents.find((d) => d.id === docId);
+    if (!doc) throw new UserError("That file no longer exists.");
+    s.documents = s.documents.filter((d) => d.id !== docId);
+    s.questions = s.questions.filter((q) => q.documentId !== docId);
+    s.findings = s.findings.filter((f) => f.documentId !== docId);
+    note(s, "You", `Removed ${doc.name}`);
   });
-  return getDocuments(auditId).find((d) => d.id === id)!;
+  await remove([textKey(id, docId)]);
 }
 
-export function saveChunks(auditId: string, documentId: string, parts: { locator: string; text: string }[]) {
-  for (const p of parts) run("INSERT INTO chunks(audit_id, document_id, locator, text) VALUES(?,?,?,?)", auditId, documentId, p.locator, p.text);
+/** Document text never changes after upload, so these reads can use the cache. */
+export async function documentText(id: string, doc: Doc): Promise<Chunk[]> {
+  if (!doc.chars) return [];
+  const r = await readJson<Part[]>(textKey(id, doc.id), false);
+  return (r?.data ?? []).map((c, i) => ({ ...c, id: doc.no * 10_000 + i, document_id: doc.id, name: doc.name }));
 }
+export const allText = async (s: State) => (await Promise.all(s.documents.map((d) => documentText(s.audit.id, d)))).flat();
 
-export function removeDocument(auditId: string, documentId: string) {
-  if (running.has(auditId)) throw new UserError("Wait for the audit to finish, or stop it, before removing files.");
-  const row = get<Row>("SELECT name, path FROM documents WHERE id = ? AND audit_id = ?", documentId, auditId);
-  if (!row) throw new UserError("That file no longer exists.");
-  transaction(() => {
-    run("DELETE FROM findings WHERE document_id = ? AND audit_id = ?", documentId, auditId);
-    run("DELETE FROM documents WHERE id = ?", documentId);
-    log(auditId, "You", `Removed ${row.name}`);
-    touch(auditId);
-  });
-  fs.rmSync(row.path as string, { force: true });
-}
-
-export function documentFile(auditId: string, documentId: string) {
-  const row = get<Row>("SELECT name, path FROM documents WHERE id = ? AND audit_id = ?", documentId, auditId);
-  if (!row) throw new UserError("That file no longer exists.");
-  return { name: row.name as string, path: row.path as string };
-}
-
-export function saveLogo(auditId: string, which: "body" | "company", bytes: Buffer | null) {
-  getAudit(auditId);
-  const col = which === "body" ? "logo_body" : "logo_company";
+export async function saveLogo(id: string, which: "body" | "company", bytes: Buffer | null) {
   let uri: string | null = null;
   if (bytes) {
     const type = bytes.subarray(0, 4).toString("hex") === "89504e47" ? "image/png" : bytes.subarray(0, 2).toString("hex") === "ffd8" ? "image/jpeg" : null;
     if (!type) throw new UserError("Logos must be PNG or JPEG images.");
-    if (bytes.length > 2_000_000) throw new UserError("Logos must be smaller than 2 MB.");
+    if (bytes.length > 500_000) throw new UserError("Logos must be smaller than 500 KB.");
     uri = `data:${type};base64,${bytes.toString("base64")}`;
   }
-  run(`UPDATE audits SET ${col} = ?, updated_at = ? WHERE id = ?`, uri, now(), auditId);
+  await edit(id, (s) => { s.logos[which] = uri; });
 }
-export const getLogos = (auditId: string) =>
-  get<{ body: string | null; company: string | null }>("SELECT logo_body body, logo_company company FROM audits WHERE id = ?", auditId)!;

@@ -2,16 +2,29 @@
 
 Cicero audits a company from its own documents. Pick a standard, upload policies, records and question sheets, and a team of AI agents checks every requirement, cites its evidence and writes a PDF report.
 
-## Run it
+## Host it on Vercel
 
-Needs Node.js 22.13 or later.
+1. Import this repository as a Vercel project.
+2. Under **Storage**, create a **private** Blob store and connect it to the project.
+3. Under **Settings > Environment Variables**, add `OPENAI_API_KEY`.
+4. Redeploy. The app's Settings page shows whether each part is ready.
+
+| Variable | Needed | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | Yes | Pays for the AI calls |
+| `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | Yes | Set by Vercel when the store is connected |
+| `CICERO_MODEL` | No | Defaults to `gpt-6-luna` |
+
+## Run it on a computer
+
+Needs Node.js 22.13 or later. Copy `.env.example` to `.env.local`, add the key, then:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://localhost:4310, go to **Settings** and paste an OpenAI API key. You can put it in `.env.local` instead (see `.env.example`).
+Open http://localhost:4310. Without a Blob store, data goes to `./data`.
 
 ## What it covers
 
@@ -21,7 +34,7 @@ ISO/IEC 27001:2022 (118 requirements, including all 93 Annex A controls), SOC 2,
 
 | Step | Agent | Work |
 | --- | --- | --- |
-| 1 | Document reader | Classifies each file, transcribes scans, fills in company details |
+| 1 | Document reader | Classifies each file and fills in company details (scans are transcribed on upload) |
 | 2 | Control auditors | Judge requirements in parallel against the documents |
 | 3 | Second reviewer | Re-examines every nonconformity and every gap in evidence |
 | 4 | Questionnaire agent | Answers uploaded question sheets and checks answers already given |
@@ -37,13 +50,17 @@ Three rules are enforced in code, not left to the model:
 
 - Cicero prepares and pre-assesses. ISO certificates come from accredited certification bodies, and SOC 2 reports from licensed CPA firms.
 - It sees only what is uploaded. It cannot interview staff or inspect a site.
-- There is no login. It listens on this computer only. Add authentication before hosting it anywhere.
-- Audits run inside the server process. After a restart, press **Continue audit**.
+- **There is no login.** Anyone with the address can see, change and delete every audit and spend the OpenAI credit. Set a spending limit on the OpenAI account.
+- Vercel's free plan allows 2,000 Blob writes a month, and going over locks Blob for 30 days. An audit uses roughly 50.
 - PDF reports support Latin characters only.
 
 ## Data
 
-Audits, files and a key saved in Settings live in `./data`, which git ignores. Text needed for each check goes to OpenAI with response storage turned off.
+Uploaded files are read and dropped. Their text and the audit results are kept in the private Blob store until the audit is deleted. Files over 4 MB pass through that store on the way in, are deleted once read, and expire after a day at most. Text needed for each check goes to OpenAI with response storage turned off.
+
+## How it stays running
+
+A Vercel function can work for 300 seconds. An audit works in slices: each slice claims the audit, saves progress every 8 seconds, stops early and calls the next one. If a slice is cut off, opening the audit page restarts it.
 
 ## Development
 

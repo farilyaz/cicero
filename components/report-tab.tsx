@@ -96,7 +96,7 @@ export function Report({ data, reload }: { data: AuditDetail; reload: () => Prom
       </form>
       <section className="border-t border-line pt-6">
         <h2 className="font-semibold">Delete this audit</h2>
-        <p className="mt-1 text-sm text-soft">Removes the audit, its files and its results from this computer. This can’t be undone.</p>
+        <p className="mt-1 text-sm text-soft">Removes the audit, its files and its results. This can’t be undone.</p>
         <button className="btn mt-3 text-fail" onClick={async () => { if (confirm(`Delete the audit for ${audit.company}, with all its files and results?`) && (await call(`/api/audits/${audit.id}`, "DELETE").then(() => true, (e) => { setError(e.message); return false; }))) { router.push("/"); refreshAll(); } }}>Delete audit</button>
       </section>
     </div>
