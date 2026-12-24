@@ -39,7 +39,8 @@ Verdicts:
 Rules:
 - A policy shows intent. Where the requirement is about doing something (reviews, tests, training, audits), look for records that it was done, and compare actual frequency and results with what the policy promises. A mismatch is a nonconformity.
 - An NC needs a quote that shows the failure itself. If your gap would say that the sources "do not show", "do not demonstrate" or "do not include" something, that is silence: choose NE, and say in the comment which parts are shown.
-- unproven: the parts of the requirement that no source shows. Judge against what the requirement itself asks, not every ideal practice. C and O need this list to be empty.
+- unproven: the parts of the requirement that no source shows. List only parts the requirement itself names, not ideal practice. C and O need this list to be empty.
+- Auditors work from samples. One dated record that an activity was done as required proves it, unless another source contradicts it; do not ask for a complete history. A clear statement in an approved document proves that something is defined, assigned or published, even in different words. It does not prove that a recurring activity takes place.
 - Report a failure under the requirement it directly concerns. Do not repeat it under loosely related ones.
 - A company's own questionnaire answer is a claim. On its own it supports at most O.
 - Every C, O and NC verdict needs at least one quote, copied word for word from a source, with that source's id. Quotes are checked by software and invented ones are discarded.
@@ -365,7 +366,7 @@ async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
     for (const id of new Set(group.flatMap((f) => f.evidence.map((e) => e.chunkId))))
       if (!chunks.some((c) => c.id === id)) { const c = corpus.chunks.find((x) => x.id === id); if (c) chunks.push(c); }
     const results = await judge(ctx, group, chunks, corpus,
-      `Another auditor reached the findings below. Act as an independent second reviewer: search the sources again for anything they missed, in either direction. Keep the finding if it stands, or correct it. Do not soften a finding without a quote that justifies it, and check that the severity fits. A wrong pass does the most harm: for each C or O, look for any part of the requirement that no source shows, and for a requirement about the whole system, whether the system as a whole is shown rather than a few parts of it.\n${group.map((f) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  First verdict: ${f.verdict}. ${f.comment} Gap: ${f.gap}`).join("\n")}`);
+      `Another auditor reached the findings below. Act as an independent second reviewer: search the sources again for anything they missed, in either direction. Keep the finding if it stands, or correct it. Do not soften a finding without a quote that justifies it, and check that the severity fits. Overturn a pass only if you can name a part the requirement asks for that no source shows; for a requirement about the whole system, a few parts of it are not enough. Equally, turn an NE into a pass if every part it asks for is shown.\n${group.map((f) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  First verdict: ${f.verdict}. ${f.comment} Gap: ${f.gap}`).join("\n")}`);
     for (const f of group) {
       const r = results.get(f.id);
       if (r) { if (r.verdict !== f.verdict) store.note(ctx.state, "Second reviewer", `Changed ${f.ref} from ${verdicts[f.verdict].label} to ${verdicts[r.verdict].label}`); record(f, r); }
