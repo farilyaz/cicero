@@ -119,5 +119,6 @@ test("custom audits, wrapping, search and bad files", async () => {
   assert.equal((await state(b.id)).findings.some((f) => /^P\d/.test(f.ref)), false);
   await assert.rejects(add(b.id, "old.doc", "x"), /docx/);
   await assert.rejects(add(b.id, "sheet.csv", "a,b\n1,2", "questionnaire"), /question column/);
+  assert.equal(storage.strongTag('W/"abc"'), '"abc"');
   await assert.rejects(store.load("../../etc"), /no longer exists/);
 });

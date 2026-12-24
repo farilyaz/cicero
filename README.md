@@ -12,7 +12,7 @@ Cicero audits a company from its own documents. Pick a standard, upload policies
 | Variable | Needed | Purpose |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | Yes | Pays for the AI calls |
-| `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` | Yes | Set by Vercel when the store is connected |
+| `BLOB_READ_WRITE_TOKEN` | Yes | Set by Vercel when the store is connected |
 | `CICERO_MODEL` | No | Defaults to `gpt-6-luna` |
 
 ## Run it on a computer
@@ -56,7 +56,7 @@ Three rules are enforced in code, not left to the model:
 
 ## Data
 
-Uploaded files are read and dropped. Their text and the audit results are kept in the private Blob store until the audit is deleted. Files over 4 MB pass through that store on the way in, are deleted once read, and expire after a day at most. Text needed for each check goes to OpenAI with response storage turned off.
+Uploaded files are read and dropped. Their text and the audit results are kept in the private Blob store until the audit is deleted. Files over 4 MB pass through that store on the way in, are deleted once read, and expire within two days if that fails. Text needed for each check goes to OpenAI with response storage turned off.
 
 ## How it stays running
 

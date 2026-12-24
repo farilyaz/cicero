@@ -14,15 +14,17 @@ const root = () => {
 const local = (key: string) => path.join(root(), key);
 const tag = (s: Buffer | string) => crypto.createHash("sha1").update(s).digest("hex");
 
-export class Conflict extends Error {}
+export class Conflict extends Error { message = "Someone else changed this at the same time. Try again."; }
+/** Compressed responses carry a weak tag (W/"…"), which conditional writes never accept. */
+export const strongTag = (etag: string) => etag.replace(/^W\//, "");
 export type Stored<T> = { data: T; etag: string };
 
 /** fresh skips the CDN cache. Every fresh read counts toward Blob's monthly quota, so it is only used for data that changes. */
 export async function readBytes(key: string, fresh = true): Promise<Stored<Buffer> | null> {
   if (onBlob()) {
-    const r = await get(key, { access: "private", useCache: !fresh });
+    const r = await get(key, { access: "private", useCache: !fresh, headers: { "accept-encoding": "identity" } });
     if (!r || r.statusCode !== 200) return null;
-    return { data: Buffer.from(await new Response(r.stream).arrayBuffer()), etag: r.blob.etag };
+    return { data: Buffer.from(await new Response(r.stream).arrayBuffer()), etag: strongTag(r.blob.etag) };
   }
   try { const data = fs.readFileSync(local(key)); return { data, etag: tag(data) }; } catch (e) { if (e instanceof StorageMissing) throw e; return null; }
 }
@@ -38,7 +40,7 @@ export async function writeJson(key: string, data: unknown, etag: string | null)
   if (onBlob()) {
     try {
       const r = await put(key, body, { access: "private", contentType: "application/json", addRandomSuffix: false, cacheControlMaxAge: 3600, ...(etag ? { ifMatch: etag } : { allowOverwrite: false }) });
-      return r.etag;
+      return strongTag(r.etag);
     } catch (e) {
       if (e instanceof BlobPreconditionFailedError || (!etag && e instanceof Error && /already exists/i.test(e.message))) throw new Conflict();
       throw e;

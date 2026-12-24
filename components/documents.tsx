@@ -25,8 +25,8 @@ export function Documents({ data, reload, view }: { data: AuditDetail; reload: (
         if (f.size > LIMIT) throw new Error("Files must be smaller than 30 MB.");
         if (f.size > DIRECT && !["localhost", "127.0.0.1"].includes(location.hostname)) {
           // Vercel caps request size, so large files go through temporary storage and are deleted once read.
-          const { uploadPresigned } = await import("@vercel/blob/client");
-          const b = await uploadPresigned(`uploads/${audit.id}/${crypto.randomUUID()}`, f, { access: "private", handleUploadUrl: `${url}/upload`, contentType: "application/octet-stream" });
+          const { upload } = await import("@vercel/blob/client");
+          const b = await upload(`uploads/${audit.id}/${crypto.randomUUID()}`, f, { access: "private", handleUploadUrl: `${url}/upload`, contentType: "application/octet-stream" });
           await call(`${url}/documents`, "POST", { pathname: b.pathname, name: f.name, kind });
         } else {
           const form = new FormData();
