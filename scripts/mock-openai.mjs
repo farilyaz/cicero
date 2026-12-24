@@ -19,7 +19,7 @@ function judge(input, state) {
   };
   let items = [...input.slice(input.lastIndexOf("</source>")).matchAll(/^id (\d+) \| (\S+)/gm)];
   if (!state.skipped && items.length > 1) { state.skipped = true; items = items.slice(1); }
-  return { findings: items.map(([, id, ref]) => { const [verdict, comment, evidence, gap = "", recommendation = ""] = rules[ref] ?? ["NE", "Nothing in the documents covers this.", [], "No document or record was supplied.", "Provide a document or record that covers this."]; return { id: +id, verdict, comment, gap, recommendation, evidence }; }) };
+  return { findings: items.map(([, id, ref]) => { const [verdict, comment, evidence, gap = "", recommendation = ""] = rules[ref] ?? ["NE", "Nothing in the documents covers this.", [], "No document or record was supplied.", "Provide a document or record that covers this."]; return { id: +id, unproven: [], verdict, comment, gap, recommendation, evidence }; }) };
 }
 
 function structured(name, input, state) {

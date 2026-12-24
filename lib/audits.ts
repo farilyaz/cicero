@@ -146,12 +146,13 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
   if (before.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
   const safe = path.basename(name).slice(0, 200) || "file";
   const parsed = await parseFile(safe, bytes, kind);
-  const parts = parsed.needsOcr ? await transcribe(safe, bytes) : parsed.parts;
+  // A scan that came back as nothing but [illegible] marks was not read.
+  const parts = parsed.needsOcr ? (await transcribe(safe, bytes)).filter((p) => /[\p{L}\p{N}]/u.test(p.text.replace(/\[illegible\]/gi, ""))) : parsed.parts;
   const docId = crypto.randomBytes(6).toString("hex");
   const chars = parts.reduce((n, p) => n + p.text.length, 0);
   const doc: Doc = {
     id: docId, auditId: id, no: 0, name: safe, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
-    error: chars || parsed.questions.length ? "" : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
+    error: chars || parsed.questions.length ? "" : parsed.needsOcr ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
   };
   if (parts.length) await writeJson(textKey(id, docId), parts, null);
   try {

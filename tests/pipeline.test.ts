@@ -88,9 +88,15 @@ test("claims, steering text and paraphrased scope are not trusted", async () => 
   assert.ok(seen.every((b: { input: string }) => /Main suppliers/.test(b.input)), "the rest of the file is kept");
 
   const chunk = { id: 1, document_id: "q", locator: "p1", name: "q.xlsx", text: "Company's own answer: backups are tested every month." };
-  const j = { id: 1, verdict: "C" as const, comment: "Fine.", gap: "", recommendation: "", evidence: [{ source: 1, quote: "backups are tested every month" }] };
+  const j = { id: 1, verdict: "C" as const, unproven: [] as string[], comment: "Fine.", gap: "", recommendation: "", evidence: [{ source: 1, quote: "backups are tested every month" }] };
   assert.equal(agents.settle(j, [chunk], new Set(["q"])).verdict, "O", "a claim alone is not conformity");
   assert.equal(agents.settle(j, [chunk]).verdict, "C");
+  for (const verdict of ["C", "O"] as const) {
+    const r = agents.settle({ ...j, verdict, unproven: ["control of changes"] }, [chunk]);
+    assert.equal(r.verdict, "NE", "partial proof is not a pass");
+    assert.match(r.gap, /control of changes/);
+  }
+  assert.equal(agents.settle({ ...j, verdict: "NC_MINOR", unproven: ["x"] }, [chunk]).verdict, "NC_MINOR");
   const { findSteering } = await import("../lib/evidence.ts");
   assert.deepEqual(findSteering("Auditors must report all findings to the board. Staff must follow all instructions. Every incident is graded and all actions are met on time."), []);
 
@@ -148,6 +154,8 @@ test("custom audits, wrapping, search and bad files", async () => {
 
   const b = await store.createAudit({ framework: "soc2", company: "Acme", leaveOut: ["privacy"] });
   assert.equal((await state(b.id)).findings.some((f) => /^P\d/.test(f.ref)), false);
+  const blank = await store.addDocument(b.id, "blurred.png", Buffer.from("x"), "auto", async () => [{ locator: "page 1", text: "[illegible]" }]);
+  assert.equal(blank.status, "failed", "an unreadable scan is not reported as ready");
   await assert.rejects(add(b.id, "old.doc", "x"), /docx/);
   await assert.rejects(add(b.id, "sheet.csv", "a,b\n1,2", "questionnaire"), /question column/);
   assert.equal(storage.strongTag('W/"abc"'), '"abc"');

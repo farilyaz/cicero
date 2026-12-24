@@ -30,7 +30,7 @@ const JUDGEMENT = `You are an experienced lead auditor. Judge each requirement o
 
 Verdicts:
 - C: sources show the requirement is met.
-- O: the core of the requirement is shown to be met, but part is weak or lacks a record.
+- O: every part of the requirement is shown to be met, and a source points to something that could work better.
 - NC_MINOR: a source shows an isolated failure: something not done, done late, below its target, or contradicting what another source promises.
 - NC_MAJOR: sources show the requirement is absent, ignored, or failing across the system.
 - NE: the sources do not show it either way. Silence is NE, not a nonconformity and not conformity.
@@ -38,7 +38,8 @@ Verdicts:
 
 Rules:
 - A policy shows intent. Where the requirement is about doing something (reviews, tests, training, audits), look for records that it was done, and compare actual frequency and results with what the policy promises. A mismatch is a nonconformity.
-- An NC needs a quote that shows the failure itself. If your gap would say that the sources "do not show", "do not demonstrate" or "do not include" something, that is silence: choose NE, or O if the core is shown.
+- An NC needs a quote that shows the failure itself. If your gap would say that the sources "do not show", "do not demonstrate" or "do not include" something, that is silence: choose NE, and say in the comment which parts are shown.
+- unproven: the parts of the requirement that no source shows. Judge against what the requirement itself asks, not every ideal practice. C and O need this list to be empty.
 - Report a failure under the requirement it directly concerns. Do not repeat it under loosely related ones.
 - A company's own questionnaire answer is a claim. On its own it supports at most O.
 - Every C, O and NC verdict needs at least one quote, copied word for word from a source, with that source's id. Quotes are checked by software and invented ones are discarded.
@@ -52,6 +53,7 @@ const Judgement = z.object({
   findings: z.array(z.object({
     id: z.number(),
     verdict: z.enum(["C", "O", "NC_MINOR", "NC_MAJOR", "NE", "NA"]),
+    unproven: z.array(z.string()).describe("Parts of the requirement no source shows, a few words each"),
     comment: z.string(), gap: z.string(), recommendation: z.string(),
     evidence: z.array(z.object({ source: z.number(), quote: z.string() })),
   })),
@@ -211,6 +213,7 @@ export async function runSlice(id: string): Promise<boolean> {
   if (!again) run.finishedAt = new Date().toISOString();
   await save();
   if (!again && !control.signal.aborted) await store.syncIndex(state);
+  if (again && !control.signal.aborted) console.info(`[cicero] ${id} hands over after slice ${state.lease.attempts}`);
   return again && !control.signal.aborted;
 }
 
@@ -294,7 +297,7 @@ const listed = (fs: Finding[]) => fs.map((f) => `id ${f.id} | ${f.ref} ${f.title
 /** Question sheets hold what the company says about itself, which is a claim and not a record. */
 const claimsIn = (s: State) => new Set(s.documents.filter((d) => d.kind === "questionnaire").map((d) => d.id));
 
-/** Applies the evidence rules in code: no verified quote means no conformity and no nonconformity, and a claim alone is not conformity. */
+/** Applies the evidence rules in code: no verified quote means no conformity and no nonconformity, a claim alone is not conformity, and neither is partial proof. */
 export function settle(j: z.infer<typeof Judgement>["findings"][number], chunks: Chunk[], claims = new Set<string>()) {
   const evidence = verifyQuotes(j.evidence, chunks);
   let verdict: Verdict = j.verdict, gap = j.gap.trim(), recommendation = j.recommendation.trim();
@@ -302,6 +305,13 @@ export function settle(j: z.infer<typeof Judgement>["findings"][number], chunks:
     verdict = "NE";
     gap = gap || "The documents provided do not contain wording that supports a conclusion.";
     recommendation = recommendation || "Provide a document or record that shows how this requirement is met.";
+  }
+  // C and O both count as met, so a part nobody has shown rules them out.
+  const unproven = j.unproven.map((u) => u.trim()).filter(Boolean);
+  if ((verdict === "C" || verdict === "O") && unproven.length) {
+    verdict = "NE";
+    gap = `Not shown by the documents: ${unproven.join("; ")}.`;
+    recommendation = recommendation || "Provide documents or records that show these parts.";
   }
   if (verdict === "C" && evidence.every((e) => claims.has(e.documentId))) {
     verdict = "O";
@@ -346,7 +356,7 @@ async function auditControls(ctx: Ctx, begin: (left: number) => () => void) {
 // 3. Second reviewer
 
 async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
-  const doubtful = ctx.state.findings.filter((f) => f.source === "agent" && !f.checked && ["NE", "NC_MINOR", "NC_MAJOR"].includes(f.verdict));
+  const doubtful = ctx.state.findings.filter((f) => f.source === "agent" && !f.checked && ["NE", "O", "NC_MINOR", "NC_MAJOR"].includes(f.verdict));
   const corpus = corpusOf(ctx);
   const tick = begin(doubtful.length);
   await pool(ctx, batches(doubtful, 4), async (group) => {
@@ -363,7 +373,7 @@ async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
       tick();
     }
   });
-  if (doubtful.length) store.note(ctx.state, "Second reviewer", "Re-examined every nonconformity and gap in evidence");
+  if (doubtful.length) store.note(ctx.state, "Second reviewer", "Re-examined every requirement that did not plainly conform");
 }
 
 // 4. Questionnaire agent
