@@ -29,11 +29,13 @@ export type Doc = {
   id: string; auditId: string; /** Position, used to number passages. */ no: number; name: string; kind: "evidence" | "questionnaire"; size: number;
   status: "ready" | "failed"; error: string; pages: number; chars: number;
   docType: string; summary: string; createdAt: string; questions: number;
+  /** Passages that try to tell the auditor what to conclude. They are withheld from the auditors. */
+  steering?: string[];
 };
 
 export type Question = {
   id: number; documentId: string; sheet: string; row: number; ref: string; question: string;
-  given: string; answer: string; status: "" | "answered" | "partial" | "no_evidence"; evidence: Evidence[];
+  given: string; answer: string; status: "" | "answered" | "partial" | "contradicted" | "no_evidence"; evidence: Evidence[];
 };
 
 export type Attendee = { name: string; designation: string };

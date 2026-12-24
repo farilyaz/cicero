@@ -11,7 +11,7 @@ const top = { wrapText: true, vertical: "top" } as const;
 /** A fresh workbook with the same sheets and questions. The uploaded file itself is not kept. */
 export async function answeredQuestionnaire(s: State, documentId: string): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  const label = { "": "Not assessed", answered: "Supported by documents", partial: "Partly supported", no_evidence: "No evidence found" };
+  const label = { "": "Not assessed", answered: "Supported by documents", partial: "Partly supported", contradicted: "Contradicted by documents", no_evidence: "No evidence found" };
   const rows = s.questions.filter((q) => q.documentId === documentId);
   for (const sheet of new Set(rows.map((q) => q.sheet))) {
     const ws = wb.addWorksheet(sheet, { views: [{ state: "frozen", ySplit: 1 }] });

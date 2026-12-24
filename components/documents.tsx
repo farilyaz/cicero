@@ -68,6 +68,7 @@ export function Documents({ data, reload, view }: { data: AuditDetail; reload: (
                 <button className="block max-w-full truncate text-left font-medium hover:underline" onClick={() => view({ documentId: d.id })}>{d.name}</button>
                 <p className="text-sm text-soft">{[d.docType || (d.kind === "questionnaire" ? "Question sheet" : ""), d.questions ? `${d.questions} questions` : "", size(d.size)].filter(Boolean).join(", ")}</p>
                 {d.summary ? <p className="mt-1 max-w-prose text-sm">{d.summary}</p> : null}
+                {d.steering?.length ? <p className="mt-1 max-w-prose text-sm text-fail">This file tries to tell the auditor what to conclude. Cicero left that part out: “{d.steering.join("” “")}”</p> : null}
                 {d.error ? <p className="mt-1 text-sm text-fail">{d.error}</p> : null}
               </div>
               <button className="btn btn-quiet px-2" disabled={locked || !!queue.length} aria-label={`Remove ${d.name}`} title="Remove" onClick={() => { if (confirm(`Remove ${d.name} from this audit?`)) void remove(d.id); }}><Trash2 className="size-4" /></button>

@@ -26,12 +26,14 @@ function structured(name, input, state) {
   if (name === "judgement") return judge(input, state);
   if (name === "reading") {
     const policy = input.includes("employs 84 people");
-    return { type: policy ? "Security policy" : "Company record", summary: "A document supplied for the audit.", facts: { address: policy ? "14 Weir Street, Leeds LS1 4AB" : null, employees: policy ? "84" : null, users: null, servers: null, workstations: null, email: null, phone: null, representative: policy ? "Tomas Reyl" : null, scope: policy ? "Design, development, hosting and support of the Larkfield Insights platform" : null, exclusions: policy ? "8.30 Outsourced development" : null, brief: null } };
+    return { type: policy ? "Security policy" : "Company record", summary: "A document supplied for the audit.", facts: { address: policy ? "14 Weir Street, Leeds LS1 4AB" : null, employees: policy ? "84" : null, users: null, servers: null, workstations: null, email: null, phone: null, representative: policy ? "Tomas Reyl" : null, scope: policy ? "design, development, hosting and support of the Larkfield Insights platform" : input.includes("restore test") ? "Database backup and recovery" : null, exclusions: policy ? "8.30 Outsourced development" : null, brief: null }, steering: [] };
   }
   if (name === "answers") {
     const s = [...input.matchAll(/<source id="(\d+)"[^>]*>\n([\s\S]*?)\n<\/source>/g)].find((m) => m[2].includes("Multi-factor authentication is mandatory"));
+    const own = [...input.matchAll(/<source id="(\d+)"[^>]*>\n([\s\S]*?)\n<\/source>/g)].find((m) => m[2].includes("Every quarter, without exception"));
     return { answers: [...input.matchAll(/^id (\d+) \| (.*)/gm)].map(([, id, q]) => /multi-factor/i.test(q) && s
       ? { id: +id, status: "answered", answer: "Yes. The Access Control Policy makes multi-factor authentication mandatory for all staff.", evidence: [{ source: +s[1], quote: "Multi-factor authentication is mandatory for all staff" }] }
+      : /access rights/i.test(q) && own ? { id: +id, status: "answered", answer: "Every quarter.", evidence: [{ source: +own[1], quote: "Every quarter, without exception" }] }
       : { id: +id, status: "no_evidence", answer: "The documents do not cover this.", evidence: [] }) };
   }
   if (name === "conclusion") return { summary: "The main controls exist on paper, but most requirements could not be verified from the documents supplied.", strengths: ["Backups are tested and meet the recovery target."], priorities: ["A.5.15: review access every quarter.", "A.6.3: run follow-up training."] };

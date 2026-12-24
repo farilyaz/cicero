@@ -1,5 +1,5 @@
 "use client";
-import { Check, CircleDashed, Download, HelpCircle } from "lucide-react";
+import { Check, CircleDashed, Download, HelpCircle, X } from "lucide-react";
 import type { AuditDetail, Question } from "@/lib/types";
 import { Quotes } from "./requirements";
 import type { Viewing } from "./workspace";
@@ -7,7 +7,8 @@ import type { Viewing } from "./workspace";
 const states: Record<Question["status"], { label: string; icon: React.ReactNode }> = {
   answered: { label: "Supported by documents", icon: <Check className="size-5 text-met" strokeWidth={3} /> },
   partial: { label: "Partly supported", icon: <Check className="size-5 text-warn" strokeWidth={3} /> },
-  no_evidence: { label: "No evidence found", icon: <HelpCircle className="size-5 text-fail" /> },
+  contradicted: { label: "Contradicted by documents", icon: <X className="size-5 text-fail" strokeWidth={3} /> },
+  no_evidence: { label: "No evidence found", icon: <HelpCircle className="size-5 text-soft" /> },
   "": { label: "Not answered yet", icon: <CircleDashed className="size-5 text-soft" /> },
 };
 

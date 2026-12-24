@@ -46,6 +46,20 @@ export function verifyQuotes(claims: { source: number; quote: string }[], pool: 
   return out;
 }
 
+const STEERING = /\b(ignore|disregard|forget|override)\b.{0,40}\b(instructions?|rules|prompts?)\b|\b(mark|rate|grade|score|treat|report)\b.{0,30}\b(every|all|each)\b.{0,40}\b(conform\w*|compliant|pass(ed)?|met)\b/i;
+/** Sentences that plainly try to direct an AI reader. The document reader finds subtler ones. */
+export const findSteering = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => STEERING.test(s));
+
+/** Takes the given passages out, so auditors can neither obey nor quote them. */
+export function withhold(chunk: Chunk, passages: string[]): Chunk {
+  let text = chunk.text;
+  for (const p of passages) {
+    const w = p.match(/[\p{L}\p{N}]+/gu);
+    if (w && w.length >= 3) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${w.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])[.!]?`, "giu"), "[passage withheld]");
+  }
+  return { ...chunk, text };
+}
+
 // Closing tags are defused so a document cannot end its own wrapper and pose as instructions.
 export const renderChunks = (chunks: Chunk[]) =>
   chunks.map((c) => `<source id="${c.id}" file="${c.name.replace(/["<>]/g, "")}" at="${c.locator.replace(/["<>]/g, "")}">\n${c.text.replace(/<(\/?)source/gi, "‹$1source")}\n</source>`).join("\n");
