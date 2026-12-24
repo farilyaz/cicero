@@ -1,0 +1,90 @@
+"use client";
+import { FileText, Sheet, Trash2, Upload, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { AuditDetail } from "@/lib/types";
+import { call, refreshAll } from "./client";
+import { ErrorNote } from "./marks";
+import type { Viewing } from "./workspace";
+
+const accept = ".pdf,.docx,.xlsx,.csv,.txt,.md,.pptx,.png,.jpg,.jpeg,.webp";
+const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+
+export function Documents({ data, reload, view }: { data: AuditDetail; reload: () => Promise<void>; view: (v: Viewing) => void }) {
+  const { audit, documents } = data;
+  const [queue, setQueue] = useState<string[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [over, setOver] = useState(false);
+  const locked = audit.run.status === "running";
+
+  async function upload(files: File[], kind = "auto") {
+    setErrors([]); setQueue(files.map((f) => f.name));
+    for (const f of files) {
+      const form = new FormData();
+      form.set("file", f); form.set("kind", kind);
+      try { await call(`/api/audits/${audit.id}/documents`, "POST", form); } catch (e) { setErrors((x) => [...x, `${f.name}: ${(e as Error).message}`]); }
+      setQueue((q) => q.slice(1));
+      await reload();
+    }
+    refreshAll();
+  }
+  const remove = async (doc: string) => { try { await call(`/api/audits/${audit.id}/documents/${doc}`, "DELETE"); refreshAll(); } catch (e) { setErrors([(e as Error).message]); } };
+  const pick = (kind: string) => (e: React.ChangeEvent<HTMLInputElement>) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; if (files.length) void upload(files, kind); };
+
+  return (
+    <div className="space-y-6">
+      <div onDragOver={(e) => { e.preventDefault(); if (!locked) setOver(true); }} onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); if (!locked && !queue.length) void upload([...e.dataTransfer.files]); }}
+        className={`rounded-lg border-2 border-dashed px-6 py-8 text-center ${over ? "border-tyrian bg-tyrian-tint" : "border-line"}`}>
+        <p className="font-medium">{queue.length ? `Reading ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop policies, records and question sheets here"}</p>
+        <p className="mt-1 text-sm text-soft">PDF, Word, Excel, CSV, PowerPoint, text and scanned images, up to 40 MB each</p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {([["auto", "Upload files", accept, Upload], ["questionnaire", "Upload question sheet", ".xlsx,.csv", Sheet]] as const).map(([kind, label, types, Icon]) => (
+            <label key={kind} className={`btn cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-tyrian ${kind === "auto" ? "btn-primary" : ""} ${locked || queue.length ? "pointer-events-none opacity-50" : ""}`}>
+              <Icon className="size-4" />{label}<input type="file" multiple accept={types} disabled={locked || !!queue.length} className="sr-only" onChange={pick(kind)} />
+            </label>
+          ))}
+        </div>
+      </div>
+      {errors.map((e) => <ErrorNote key={e}>{e}</ErrorNote>)}
+      {audit.run.status === "done" && documents.some((d) => d.createdAt > audit.run.finishedAt) ? <p className="rounded-md bg-warn-tint px-3 py-2 text-sm text-warn">Files were added after the last run. Run the audit again to include them.</p> : null}
+      {documents.length ? (
+        <ul className="divide-y divide-line border-y border-line">
+          {documents.map((d) => (
+            <li key={d.id} className="flex items-start gap-3 py-3.5">
+              {d.kind === "questionnaire" ? <Sheet className="mt-0.5 size-5 shrink-0 text-tyrian" /> : <FileText className="mt-0.5 size-5 shrink-0 text-soft" />}
+              <div className="min-w-0 flex-1">
+                <button className="block max-w-full truncate text-left font-medium hover:underline" onClick={() => view({ documentId: d.id })}>{d.name}</button>
+                <p className="text-sm text-soft">{[d.docType || (d.kind === "questionnaire" ? "Question sheet" : ""), d.questions ? `${d.questions} questions` : "", size(d.size)].filter(Boolean).join(", ")}</p>
+                {d.summary ? <p className="mt-1 max-w-prose text-sm">{d.summary}</p> : null}
+                {d.status === "needs_ocr" ? <p className="mt-1 text-sm text-warn">This is a scan. Cicero will transcribe it when the audit runs.</p> : null}
+                {d.error ? <p className="mt-1 text-sm text-fail">{d.error}</p> : null}
+              </div>
+              <button className="btn btn-quiet px-2" disabled={locked || !!queue.length} aria-label={`Remove ${d.name}`} title="Remove" onClick={() => { if (confirm(`Remove ${d.name} from this audit?`)) void remove(d.id); }}><Trash2 className="size-4" /></button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+export function DocumentViewer({ auditId, viewing, onClose }: { auditId: string; viewing: Viewing; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [doc, setDoc] = useState<{ name: string; chunks: { id: number; locator: string; text: string }[] } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => { call<typeof doc>(`/api/audits/${auditId}/documents/${viewing.documentId}`).then(setDoc, (e) => setError(e.message)); }, [auditId, viewing]);
+  useEffect(() => { if (doc && viewing.chunkId) document.getElementById(`chunk-${viewing.chunkId}`)?.scrollIntoView({ block: "center" }); }, [doc, viewing]);
+  return (
+    <dialog ref={dialog} onClose={onClose} onClick={(e) => { if (e.target === dialog.current) dialog.current?.close(); }} aria-label={doc?.name ?? "Document"} className="m-auto h-[85dvh] w-[min(46rem,94vw)] rounded-xl p-0 shadow-2xl backdrop:bg-ink/40">
+      <div className="flex h-full flex-col">
+        <header className="flex items-center justify-between gap-4 border-b border-line py-3 pl-5 pr-3"><h2 className="truncate font-semibold">{doc?.name}</h2><button className="btn btn-quiet px-2" aria-label="Close" onClick={() => dialog.current?.close()}><X className="size-4" /></button></header>
+        <div className="flex-1 overflow-y-auto px-5 py-4">
+          <ErrorNote>{error}</ErrorNote>
+          {doc && !doc.chunks.length ? <p className="text-soft">No text has been read from this file yet.</p> : null}
+          {doc?.chunks.map((c) => <section key={c.id} id={`chunk-${c.id}`} className={`-mx-3 rounded-md px-3 py-3 ${c.id === viewing.chunkId ? "bg-tyrian-tint" : ""}`}><h3 className="text-xs text-soft">{c.locator}</h3><p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.text}</p></section>)}
+        </div>
+      </div>
+    </dialog>
+  );
+}

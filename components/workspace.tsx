@@ -1,0 +1,83 @@
+"use client";
+import Link from "next/link";
+import { Play, RotateCw, Square } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { getFramework } from "@/lib/frameworks";
+import { countVerdicts, type AuditDetail } from "@/lib/types";
+import { call, refreshAll, useData } from "./client";
+import { DocumentViewer, Documents } from "./documents";
+import { ErrorNote } from "./marks";
+import { Overview } from "./overview";
+import { Questionnaires } from "./questionnaires";
+import { Report } from "./report-tab";
+import { Requirements } from "./requirements";
+
+export type Viewing = { documentId: string; chunkId?: number };
+
+export function Workspace({ id }: { id: string }) {
+  const router = useRouter(), params = useSearchParams();
+  const { data, error, reload } = useData<AuditDetail>(`/api/audits/${id}`, (d) => d.audit.run.status === "running");
+  const [viewing, setViewing] = useState<Viewing | null>(null);
+  const [problem, setProblem] = useState("");
+  const [asking, setAsking] = useState(false);
+  const status = data?.audit.run.status;
+  const before = useRef(status);
+  // The sidebar polls separately, so tell it when a run ends.
+  useEffect(() => { if (before.current === "running" && status !== "running") refreshAll(); before.current = status; }, [status]);
+
+  if (error && !data) return <div className="space-y-4 p-8"><ErrorNote>{error}</ErrorNote><Link className="btn" href="/">Back to audits</Link></div>;
+  if (!data) return null;
+
+  const { audit, findings, documents, questions } = data;
+  const fw = getFramework(audit.framework)!;
+  const counts = countVerdicts(findings);
+  const tabs = [
+    ["overview", "Overview", null], ["documents", "Documents", documents.length], ["requirements", "Requirements", findings.length],
+    ["questionnaires", "Questionnaires", questions.length], ["report", "Report", null],
+  ] as const;
+  const tab = tabs.find(([k]) => k === params.get("tab"))?.[0] ?? "overview";
+  const go = (next: string, extra = "") => router.replace(`/audits/${id}?tab=${next}${extra}`, { scroll: false });
+  const run = async (method: "POST" | "DELETE") => {
+    setProblem(""); setAsking(false);
+    try { await call(`/api/audits/${id}/run`, method); if (method === "POST") go("overview"); refreshAll(); } catch (e) { setProblem((e as Error).message); }
+  };
+  const resumable = ["stopped", "failed", "interrupted"].includes(audit.run.status);
+
+  return (
+    <div className="mx-auto max-w-5xl px-5 pb-16 md:px-10">
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pt-8">
+        <div className="min-w-0">
+          <h1 className="font-serif text-3xl font-bold leading-tight break-words">{audit.company}</h1>
+          <p className="mt-1 text-soft">{fw.name}, {audit.auditType.toLowerCase()}</p>
+        </div>
+        {status === "running" ? <button className="btn" onClick={() => run("DELETE")}><Square className="size-4" />Stop</button>
+          : resumable ? <button className="btn btn-primary" onClick={() => run("POST")}><Play className="size-4" />Continue audit</button>
+          : status === "done" ? <button className="btn" onClick={() => setAsking(true)}><RotateCw className="size-4" />Run again</button>
+          : <button className="btn btn-primary" disabled={!documents.length} title={documents.length ? undefined : "Upload documents first"} onClick={() => run("POST")}><Play className="size-4" />Run audit</button>}
+      </header>
+      {asking ? (
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg bg-wash px-4 py-3 text-sm">
+          <p className="mr-auto">Every requirement will be checked again with the current documents. Results you changed yourself are kept.</p>
+          <button className="btn btn-primary" onClick={() => run("POST")}>Run again</button><button className="btn" onClick={() => setAsking(false)}>Cancel</button>
+        </div>
+      ) : null}
+      {problem ? <div className="mt-4"><ErrorNote>{problem} {problem.includes("Settings") ? <Link href="/settings" className="font-medium underline">Open Settings</Link> : null}</ErrorNote></div> : null}
+      <div role="tablist" aria-label="Audit" className="sticky top-0 z-10 -mx-2 mt-6 flex overflow-x-auto border-b border-line bg-white">
+        {tabs.map(([key, label, n]) => (
+          <button key={key} role="tab" aria-selected={tab === key} onClick={() => go(key)} className="-mb-px shrink-0 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-soft -outline-offset-2 hover:text-ink aria-selected:border-tyrian aria-selected:text-ink">
+            {label}{n ? <span className="ml-1.5 font-normal text-soft">{n}</span> : null}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" className="pt-6">
+        {tab === "overview" ? <Overview data={data} counts={counts} go={go} /> : null}
+        {tab === "documents" ? <Documents data={data} reload={reload} view={setViewing} /> : null}
+        {tab === "requirements" ? <Requirements data={data} openId={Number(params.get("open")) || null} filter={params.get("show")} go={go} reload={reload} view={setViewing} /> : null}
+        {tab === "questionnaires" ? <Questionnaires data={data} view={setViewing} go={go} /> : null}
+        {tab === "report" ? <Report data={data} reload={reload} /> : null}
+      </div>
+      {viewing ? <DocumentViewer auditId={id} viewing={viewing} onClose={() => setViewing(null)} /> : null}
+    </div>
+  );
+}

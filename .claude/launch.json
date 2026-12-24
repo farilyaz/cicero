@@ -1,0 +1,13 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "cicero", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 4310 },
+    {
+      "name": "cicero-mock",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["OPENAI_BASE_URL=http://127.0.0.1:4320/v1", "OPENAI_API_KEY=sk-mock-key-for-local-testing", "CICERO_DATA_DIR=./data/mock", "npx", "next", "dev", "-H", "127.0.0.1", "-p", "4311"],
+      "port": 4311
+    },
+    { "name": "mock-openai", "runtimeExecutable": "npm", "runtimeArgs": ["run", "mock-openai"], "port": 4320 }
+  ]
+}

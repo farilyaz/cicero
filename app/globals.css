@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --font-serif: "Caladea", Georgia, serif;
+  --color-ink: #1b1d29;
+  --color-soft: #5a5f70;
+  --color-line: #dcdee6;
+  --color-wash: #f4f5f8;
+  --color-tyrian: #6b1d4f;
+  --color-tyrian-deep: #521439;
+  --color-tyrian-tint: #f6ecf2;
+  --color-met: #1d6f42;
+  --color-met-tint: #e6f3eb;
+  --color-warn: #8a5a00;
+  --color-warn-tint: #fbf1dc;
+  --color-fail: #b3261e;
+  --color-fail-tint: #fbe9e7;
+}
+
+@layer base {
+  html { color-scheme: light; }
+  body { @apply bg-white text-ink antialiased; font-size: 15px; line-height: 1.5; }
+  button, a, input, select, textarea { @apply outline-offset-2 focus-visible:outline-2 focus-visible:outline-tyrian; }
+  button:not(:disabled), summary { cursor: pointer; }
+  h1, h2, h3 { text-wrap: balance; }
+}
+
+@layer components {
+  .btn { @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-line bg-white px-3.5 text-sm font-medium hover:bg-wash disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply border-tyrian bg-tyrian text-white hover:bg-tyrian-deep; }
+  .btn-quiet { @apply border-transparent bg-transparent text-soft hover:bg-wash hover:text-ink; }
+  .field { @apply w-full rounded-md border border-line bg-white px-3 py-2 text-sm placeholder:text-soft/70 hover:border-soft/50; }
+  .label { @apply mb-1 block text-sm font-medium; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+}

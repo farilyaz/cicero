@@ -1,0 +1,152 @@
+export type Verdict = "PENDING" | "C" | "O" | "NC_MINOR" | "NC_MAJOR" | "NE" | "NA";
+
+export const verdicts: Record<Verdict, { code: string; label: string; help: string }> = {
+  C: { code: "C", label: "Conforms", help: "Evidence shows the requirement is met" },
+  O: { code: "O", label: "Improvement", help: "Met, with an opportunity for improvement" },
+  NC_MINOR: { code: "NC", label: "Minor NC", help: "An isolated lapse or partial gap" },
+  NC_MAJOR: { code: "NC", label: "Major NC", help: "Absent, or failing across the system" },
+  NE: { code: "NE", label: "Not evidenced", help: "Nothing in the documents shows this either way" },
+  NA: { code: "NA", label: "Not applicable", help: "Excluded with a reason" },
+  PENDING: { code: "–", label: "Not assessed", help: "Waiting for the audit to run" },
+};
+export const verdictOrder: Verdict[] = ["NC_MAJOR", "NC_MINOR", "NE", "O", "C", "NA", "PENDING"];
+
+export type Evidence = { chunkId: number; documentId: string; document: string; locator: string; quote: string };
+
+export type Finding = {
+  id: number; auditId: string; ref: string; section: string; title: string; question: string;
+  verdict: Verdict; comment: string; gap: string; recommendation: string; evidence: Evidence[];
+  /** Who set the current verdict. Reruns never overwrite "you" or "assistant". */
+  source: "" | "agent" | "you" | "assistant";
+  agentVerdict: Verdict; updatedAt: string;
+};
+
+export type Doc = {
+  id: string; auditId: string; name: string; kind: "evidence" | "questionnaire"; size: number;
+  status: "ready" | "needs_ocr" | "failed"; error: string; pages: number; chars: number;
+  docType: string; summary: string; createdAt: string; questions: number;
+};
+
+export type Question = {
+  id: number; documentId: string; sheet: string; row: number; ref: string; question: string;
+  given: string; answer: string; status: "" | "answered" | "partial" | "no_evidence"; evidence: Evidence[];
+};
+
+export type Attendee = { name: string; designation: string };
+
+export type Profile = {
+  address: string; siteAddress: string; employees: string; users: string; servers: string; workstations: string;
+  email: string; phone: string; representative: string; scope: string; eaCode: string; exclusions: string;
+  brief: string; objective: string; auditTeam: string; auditDate: string;
+  leadAuditor: string; preparedDate: string; reviewer: string; reviewedDate: string; auditBody: string;
+  nextAuditType: string; nextAuditDate: string;
+  manDaysAdequate: string; changeEmployees: string; changeScope: string; changeOther: string;
+  attendees: Attendee[]; openingTopics: string[]; closingTopics: string[];
+  /** Fields Cicero filled from the documents, so people can check them. */
+  autofilled: string[];
+};
+
+export const emptyProfile: Profile = {
+  address: "", siteAddress: "", employees: "", users: "", servers: "", workstations: "", email: "", phone: "",
+  representative: "", scope: "", eaCode: "", exclusions: "", brief: "", objective: "", auditTeam: "", auditDate: "",
+  leadAuditor: "", preparedDate: "", reviewer: "", reviewedDate: "", auditBody: "", nextAuditType: "", nextAuditDate: "",
+  manDaysAdequate: "", changeEmployees: "", changeScope: "", changeOther: "",
+  attendees: [], openingTopics: [], closingTopics: [], autofilled: [],
+};
+
+/** Text fields that can be edited by hand, by the assistant, or filled from documents. */
+export const profileFields = [
+  ["address", "Address"], ["siteAddress", "Site address"], ["employees", "Employees"], ["users", "Users"],
+  ["servers", "Servers"], ["workstations", "Workstations"], ["email", "Email"], ["phone", "Telephone"],
+  ["representative", "Management representative"], ["scope", "Scope"], ["eaCode", "EA code or technical category"],
+  ["exclusions", "Exclusions"], ["brief", "About the organization"], ["objective", "Audit objective"],
+  ["auditTeam", "Audit team"], ["auditDate", "Audit date"], ["leadAuditor", "Lead auditor"],
+  ["preparedDate", "Report prepared on"], ["reviewer", "Reviewed by"], ["reviewedDate", "Reviewed on"],
+  ["auditBody", "Audit body"], ["nextAuditType", "Next audit type"], ["nextAuditDate", "Next audit date"],
+  ["manDaysAdequate", "Quoted man-days adequate"], ["changeEmployees", "Change in employees since last audit"],
+  ["changeScope", "Change in scope since last audit"], ["changeOther", "Other changes since last audit"],
+] as const;
+export type ProfileField = (typeof profileFields)[number][0];
+
+export const auditTypes = ["Gap assessment", "Stage 1 audit", "Stage 2 audit", "1st surveillance audit", "2nd surveillance audit", "Recertification audit", "Internal audit"];
+
+export const openingTopics = [
+  "Introduction of the audit team and their roles",
+  "Introduction of company staff",
+  "Confirm confidentiality, information security and agreement of participants to the audit plan",
+  "Confirm the assessment standard, audit objectives and criteria",
+  "Confirm sites, employees, working hours and major changes within the company",
+  "Confirm the audit plan, closing meeting time and any interim meetings",
+  "Confirm the scope of registration",
+  "Confirm the status of findings from the previous audit, if applicable",
+  "Confirm the client will be kept informed of progress and concerns",
+  "Explain audit methods, sampling, grading of findings and reporting",
+  "Confirm the status of the company's management system",
+  "Confirm guides and office facilities are available",
+  "Invite questions",
+];
+export const closingTopics = [
+  "Thank the client for their assistance and co-operation",
+  "Confirm the assessment standard and scope",
+  "Confirm confidentiality and information security",
+  "Explain that the assessment was based on a sample",
+  "Explain nonconformities, how to address them and the consequences of not doing so",
+  "Invite the client to discuss the nonconformities",
+  "Explain the recommendation, and the complaints and appeals process",
+  "Explain and agree the corrective action process",
+  "Explain surveillance arrangements",
+  "Obtain client signature on reports",
+];
+
+export const stageKeys = ["read", "audit", "challenge", "questionnaire", "conclude"] as const;
+export type StageKey = (typeof stageKeys)[number];
+export const stageInfo: Record<StageKey, { agent: string; doing: string }> = {
+  read: { agent: "Document reader", doing: "Reads and classifies every file" },
+  audit: { agent: "Control auditors", doing: "Test each requirement against the evidence" },
+  challenge: { agent: "Second reviewer", doing: "Tries to overturn every negative or unsupported finding" },
+  questionnaire: { agent: "Questionnaire agent", doing: "Answers uploaded question sheets" },
+  conclude: { agent: "Lead auditor", doing: "Writes the conclusion" },
+};
+export type Stage = { key: StageKey; status: "waiting" | "working" | "done" | "skipped"; done: number; total: number };
+export type Usage = { input: number; cached: number; output: number; cost: number; calls: number };
+export type Run = {
+  status: "idle" | "running" | "done" | "stopped" | "failed" | "interrupted";
+  stages: Stage[]; startedAt: string; finishedAt: string; error: string; usage: Usage;
+};
+export const emptyUsage: Usage = { input: 0, cached: 0, output: 0, cost: 0, calls: 0 };
+export const idleRun: Run = { status: "idle", stages: [], startedAt: "", finishedAt: "", error: "", usage: emptyUsage };
+
+export type Conclusion = { summary: string; strengths: string[]; priorities: string[] };
+
+export type Audit = {
+  id: string; framework: string; auditType: string; company: string; profile: Profile; run: Run;
+  conclusion: Conclusion | null; createdAt: string; updatedAt: string; logos: { body: boolean; company: boolean };
+};
+export type Counts = Record<Verdict, number>;
+export type AuditListItem = Audit & { counts: Counts; documents: number };
+export type Activity = { id: number; at: string; actor: string; text: string };
+export type AuditDetail = { audit: Audit; findings: Finding[]; documents: Doc[]; questions: Question[]; activity: Activity[] };
+
+export function countVerdicts(list: { verdict: Verdict }[]): Counts {
+  const counts: Counts = { PENDING: 0, C: 0, O: 0, NC_MINOR: 0, NC_MAJOR: 0, NE: 0, NA: 0 };
+  for (const f of list) counts[f.verdict]++;
+  return counts;
+}
+
+export type Outcome = "incomplete" | "major" | "evidence" | "minor" | "complies";
+/** The recommendation follows fixed rules. No model decides it. */
+export function outcomeOf(c: Counts): Outcome {
+  const total = Object.values(c).reduce((a, b) => a + b, 0);
+  if (!total || c.PENDING) return "incomplete";
+  if (c.NC_MAJOR) return "major";
+  if (c.NE) return "evidence";
+  if (c.NC_MINOR) return "minor";
+  return "complies";
+}
+export const outcomes: Record<Outcome, { title: string; text: string }> = {
+  complies: { title: "Meets the requirements", text: "No nonconformities were found in the evidence reviewed. The organization is ready to proceed to the next stage of assessment." },
+  minor: { title: "Meets the requirements, with minor nonconformities", text: "The organization can proceed once it submits corrections and a corrective action plan based on root cause, with evidence of closure for each minor nonconformity." },
+  evidence: { title: "Evidence outstanding", text: "Some requirements could not be verified from the documents provided. No recommendation to proceed can be made until that evidence is supplied and assessed." },
+  major: { title: "Not ready: major nonconformities", text: "One or more major nonconformities were found. They must be corrected, and the correction verified, before the organization proceeds." },
+  incomplete: { title: "Assessment incomplete", text: "Not every requirement has been assessed yet, so no conclusion can be drawn." },
+};
