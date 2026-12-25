@@ -21,6 +21,8 @@ export function findTable(rows: Row[], least = 3): Table | null {
   const head = rows[at].cells, wide = filled(head);
   const records: Row[] = [], notes: number[] = [];
   for (const r of rows.slice(at + 1)) {
+    // A total sums up the records. It is not one of them.
+    if (/^(grand |sub-? ?)?totals?:?$/i.test(r.cells.find(Boolean) ?? "")) { notes.push(r.n); continue; }
     const has = head.filter((h, i) => h && r.cells[i]).length;
     // With two columns, a name with nothing beside it is a record with a gap, not a footnote.
     if (has >= Math.max(2, wide * 0.4) || (wide === 2 && has === 1 && r.cells[head.findIndex(Boolean)])) records.push(r); else notes.push(r.n);
@@ -106,6 +108,6 @@ export function tally({ head, rows, notes }: Table): string {
   return [
     `Figures for the whole table: ${count(rows.length)} records in rows ${rows[0].n} to ${rows.at(-1)!.n}.`,
     ...lines,
-    ...(notes.length ? [`Not counted, because they hold too little to be a record: ${some(notes)}.`] : []),
+    ...(notes.length ? [`Not counted, because they are not records but titles, totals or footnotes: ${some(notes)}.`] : []),
   ].join("\n");
 }

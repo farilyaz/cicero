@@ -5,18 +5,18 @@ import { extractTextItems, getDocumentProxy } from "unpdf";
 import { joinTables, tableParts, type Block } from "./joined-tables.ts";
 import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
+import { blocksOf, findQuestions, type ParsedQuestion } from "./workbooks.ts";
 
 export type Part = {
   locator: string; text: string;
   /** Column names, on the part that opens a table. */ head?: string[];
   /** Row numbers and cells, on the parts that hold its records. */ cells?: [number, string[]][];
 };
-export type ParsedQuestion = { sheet: string; row: number; ref: string; question: string; given: string };
 export type Parsed = { parts: Part[]; pages: number; /** Pages with no text layer, which must be read as images. */
   scanned: number[]; /** Pages with a table whose rows could not be told apart for certain. */ unsure?: number[]; questions: ParsedQuestion[] };
 
 export const imageTypes: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
-export const accepted = ["pdf", "docx", "xlsx", "csv", "txt", "md", "pptx", ...Object.keys(imageTypes)];
+export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "txt", "md", "pptx", ...Object.keys(imageTypes)];
 export const extOf = (name: string) => name.split(".").pop()!.toLowerCase();
 
 const MAX = 1800;
@@ -35,21 +35,6 @@ export function split(text: string, locator: string): Part[] {
   }
   if (rest) out.push(rest);
   return out.map((t) => ({ locator, text: t }));
-}
-
-function cellText(cell: ExcelJS.Cell): string {
-  const v = cell.value;
-  if (v == null) return "";
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "object") {
-    if ("richText" in v) return v.richText.map((r) => r.text).join("").trim();
-    if ("result" in v) return v.result instanceof Date ? v.result.toISOString().slice(0, 10) : String(v.result ?? "").trim();
-    if ("text" in v) { const t = v.text as unknown; return (t && typeof t === "object" && "richText" in t ? (t as ExcelJS.CellRichTextValue).richText.map((r) => r.text).join("") : String(t)).trim(); }
-    if ("error" in v || "formula" in v) return "";
-  }
-  // People read 73%, so a quote must not say 0.73.
-  if (typeof v === "number" && /%/.test(cell.numFmt ?? "")) return `${+(v * 100).toFixed(2)}%`;
-  return String(v).trim();
 }
 
 /** Text files arrive in whatever encoding the company's software used. */
@@ -92,73 +77,23 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-const isQuestionHead = /question|requirement|control (description|objective|statement)|checklist|criteria|description|^controls?$|what we need/i;
-const isAnswerHead = /answer|response|comment|remark|reply|compan(y|ies)'? (input|notes)|auditee/i;
-const isRefHead = /^(ref(erence)?|id|no\.?|s\.? ?no\.?|sr\.? ?no\.?|#|clause|control (id|no|number|ref)|q(uestion)? ?(id|no|#)|number|section)\.?$/i;
-
-/** Finds the header row by its wording, so no model is needed to read a question sheet. */
-export function findQuestions(wb: ExcelJS.Workbook): ParsedQuestion[] {
-  const out: ParsedQuestion[] = [];
-  wb.eachSheet((ws) => {
-    let head: { row: number; q: number; a: number | null; ref: number | null } | null = null;
-    for (let r = 1; r <= Math.min(20, ws.rowCount) && !head; r++) {
-      let q: number | null = null, a: number | null = null, ref: number | null = null, filled = 0;
-      ws.getRow(r).eachCell((cell, col) => {
-        const t = cellText(cell);
-        if (!t || t.length > 60) return;
-        filled++;
-        if (ref == null && isRefHead.test(t)) ref = col;
-        else if (a == null && isAnswerHead.test(t)) a = col;
-        else if (isQuestionHead.test(t) && (q == null || /question/i.test(t))) q = col;
-      });
-      if (q != null && filled >= 2) head = { row: r, q, a, ref };
-    }
-    if (!head) return;
-    for (let r = head.row + 1; r <= ws.rowCount; r++) {
-      const row = ws.getRow(r);
-      const question = cellText(row.getCell(head.q));
-      if (question.length < 8) continue;
-      const cell = row.getCell(head.q);
-      if (cell.isMerged && cell.master.address !== cell.address) continue;
-      out.push({
-        sheet: ws.name, row: r, question,
-        ref: head.ref ? cellText(row.getCell(head.ref)) : "", given: head.a ? cellText(row.getCell(head.a)) : "",
-      });
-    }
-  });
-  return out;
-}
-
 function sheetParts(wb: ExcelJS.Workbook): Part[] {
-  const out: Part[] = [], sheets: { name: string; rows: Row[] }[] = [];
-  wb.eachSheet((ws) => {
-    const rows: Row[] = [];
-    ws.eachRow((row, n) => {
-      const cells = Array.from({ length: row.cellCount }, (_, i) => {
-        const cell = row.getCell(i + 1);
-        if (!cell.isMerged || cell.master.address === cell.address) return cellText(cell);
-        // A cell merged downwards holds for each row it covers. One merged sideways is a single value.
-        return cell.master.row === cell.row ? "" : cell.master.col === cell.col ? cellText(cell.master) : "";
-      });
-      if (cells.some(Boolean)) rows.push({ n, cells });
-    });
-    sheets.push({ name: ws.name, rows });
-  });
-  const tables = findTables(sheets.map((s) => s.rows));
-  sheets.forEach(({ name, rows }, k) => {
+  const out: Part[] = [], blocks = blocksOf(wb), tables = findTables(blocks.map((b) => b.rows));
+  blocks.forEach(({ sheet, where, rows, said }, k) => {
     const table = tables[k], records = new Set(table?.rows);
-    if (table) out.push(...split(tally(table), `${name}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head })));
+    if (table) out.push(...split(tally(table), `${sheet}${where && `, ${where}`}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head })));
     const heading = table ? `Columns: ${table.head.filter(Boolean).join(" | ")}` : "";
-    const repeat = heading && heading.length <= 600 ? heading : "";
+    const repeat = heading && heading.length <= 600 ? heading : "", columns = where.includes("columns") ? `, ${where.slice(where.indexOf("columns"))}` : "";
 
     let lines: string[] = [], cells: [number, string[]][] = [], size = 0, first = 0, last = 0;
     const flush = () => {
-      if (lines.length) out.push(...split([...(repeat && records.size && first > table!.rows[0].n ? [repeat] : []), ...lines].join("\n"), `${name}, rows ${first}–${last}`).map((p, i) => (i || !cells.length ? p : { ...p, cells })));
+      if (lines.length) out.push(...split([...(repeat && records.size && first > table!.rows[0].n ? [repeat] : []), ...lines].join("\n"), `${sheet}${columns}, rows ${first}–${last}`).map((p, i) => (i || !cells.length ? p : { ...p, cells })));
       lines = []; cells = []; size = 0;
     };
     for (const r of rows) {
       // An empty cell is said out loud. Left out, a missing owner would look like a shorter row.
-      const line = (records.has(r) ? r.cells.map((c, i) => c || (table!.head[i] ? BLANK : "")).concat(table!.head.slice(r.cells.length).map((h) => (h ? BLANK : ""))) : r.cells).filter(Boolean).join(" | ");
+      const values = (records.has(r) ? r.cells.map((c, i) => c || (table!.head[i] ? BLANK : "")).concat(table!.head.slice(r.cells.length).map((h) => (h ? BLANK : ""))) : r.cells).filter(Boolean).join(" | ");
+      const line = [values, ...(said.get(r.n) ?? [])].join(" ");
       if (size + line.length + repeat.length > MAX - 20) flush();
       if (!lines.length) first = r.n;
       if (records.has(r)) cells.push([r.n, r.cells]);
@@ -246,7 +181,7 @@ function slideTables(xml: string, page: number): { xml: string; blocks: Block[] 
 export async function parseFile(...args: Parameters<typeof read>): ReturnType<typeof read> {
   try { return await read(...args); } catch (e) {
     const m = e instanceof Error ? e.message : String(e), bytes = args[1];
-    if (/password|encrypt/i.test(m) || (/^(docx|xlsx|pptx)$/.test(extOf(args[0])) && bytes.subarray(0, 4).toString("hex") === "d0cf11e0")) throw new Error("This file is password-protected. Remove the password and upload it again.");
+    if (/password|encrypt/i.test(m) || (/^(docx|xls[xm]|pptx)$/.test(extOf(args[0])) && bytes.subarray(0, 4).toString("hex") === "d0cf11e0")) throw new Error("This file is password-protected. Remove the password and upload it again.");
     if (/central directory|end of data|corrupt|invalid pdf|not a zip|can't find|could not find/i.test(m)) throw new Error("This file is damaged or isn’t really the type its name says.");
     throw e;
   }
@@ -256,7 +191,7 @@ async function read(name: string, bytes: Buffer, kind: "auto" | "evidence" | "qu
   const ext = extOf(name);
   const none = { questions: [], scanned: [], kind: "evidence" as const };
 
-  if (ext === "xlsx" || ext === "csv") {
+  if (ext === "xlsx" || ext === "xlsm" || ext === "csv") {
     const wb = await loadWorkbook(bytes, ext);
     const questions = kind === "evidence" ? [] : findQuestions(wb);
     // A sheet counts as a questionnaire only if its rows read like questions.
