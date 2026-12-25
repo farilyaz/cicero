@@ -4,7 +4,7 @@ import { useState } from "react";
 import { call, useData } from "@/components/client";
 import { ErrorNote } from "@/components/marks";
 
-type S = { hasKey: boolean; hasStorage: boolean; hosted: boolean; limit: number; spent: number | null; model: { id: string; label?: string; input?: number; output?: number } };
+type S = { hasKey: boolean; hasStorage: boolean; hosted: boolean; limit: number; spent: number | null; /** Share of the allowance used in the last 30 days. */ storage: number | null | "unlimited"; model: { id: string; label?: string; input?: number; output?: number } };
 
 export default function SettingsPage() {
   const { data, error } = useData<S>("/api/settings");
@@ -28,6 +28,11 @@ export default function SettingsPage() {
     text: !data.model.input ? "The price of this model isn’t known, so spending isn’t counted and the limit can’t work."
       : data.spent == null ? "The tally can’t be read right now."
       : `About $${data.spent.toFixed(2)} of $${data.limit} used this month. ${data.spent < data.limit ? "Audits, scans and chat pause at the limit." : "Audits, scans and chat are paused until next month."} To change it, set CICERO_MONTHLY_LIMIT ${where}.`,
+  });
+  if (data.hasStorage && data.storage !== "unlimited") rows.push({
+    ok: data.storage != null && data.storage < 0.85, title: "Storage allowance",
+    text: data.storage == null ? "The tally can’t be read right now."
+      : `About ${Math.round(data.storage * 100)}% of Vercel’s free allowance used in the last 30 days. ${data.storage < 0.85 ? "New audits, files and runs pause at 85%," : "New audits, files and runs are paused,"} because going over locks all storage for 30 days. On a paid plan, set CICERO_STORAGE_LIMIT to none.`,
   });
   return (
     <div className="mx-auto max-w-2xl px-5 py-8 md:px-10">

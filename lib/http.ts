@@ -1,4 +1,5 @@
 import { UserError, explain } from "./llm.ts";
+import { recordSpend } from "./spend.ts";
 import { StorageMissing } from "./storage.ts";
 
 const local = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -18,7 +19,7 @@ export function api<P = Record<string, never>>(handler: (req: Request, params: P
       const known = e instanceof UserError || e instanceof StorageMissing;
       if (!known) console.error("[cicero]", e);
       return fail(known ? 400 : 500, known ? e.message : explain(e));
-    }
+    } finally { await recordSpend(0); }
   };
 }
 

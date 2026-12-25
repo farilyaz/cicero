@@ -375,6 +375,31 @@ test("a failure nobody reported is added, but only with real proof", async () =>
   s.missed = undefined; s.script = undefined;
 });
 
+test("work that uses storage pauses before the free allowance runs out", async () => {
+  const spend = await import("../lib/spend.ts"), { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  assert.equal(await spend.storageUsed(), 0, "a folder on this computer has no allowance");
+  await add(id, "a.md", "Staff use multi-factor authentication.");
+  await storage.update<{ days?: Record<string, [number, number]> }>("spend.json", null, (s) => { s.days = { "2020-01-01": [5000, 5000] }; });
+  Object.assign(storage.used, { writes: 0, reads: 0 });
+  process.env.CICERO_STORAGE_LIMIT = "100";
+  try {
+    assert.ok(await spend.storageUsed() < 0.05, "use from long ago no longer counts");
+    storage.used.writes = 30; await spend.recordSpend(0);
+    const kept = (await storage.readJson<{ days: Record<string, [number, number]> }>("spend.json"))!.data.days;
+    assert.deepEqual(Object.values(kept).map((d) => d[0]), [30], "saved for today, and old days dropped");
+    assert.ok(Math.abs(await spend.storageUsed() - 0.31) < 0.011, "the write that saves the tally counts too");
+    storage.used.writes = 9; await spend.recordSpend(0);
+    assert.equal(storage.used.writes, 9, "a little use waits, because saving it costs a write");
+    storage.used.writes = 60;
+    for (const work of [store.createAudit({ framework: "gdpr", company: "B" }), add(id, "b.md", "More text."), agents.startAudit(id)]) await assert.rejects(work, /paused new audits/);
+    assert.equal((await state(id)).documents.length, 1);
+    storage.used.writes = 0; storage.used.reads = 450;
+    await assert.rejects(store.createAudit({ framework: "gdpr", company: "B" }), /paused new audits/, "reads run out as well");
+    process.env.CICERO_STORAGE_LIMIT = "none";
+    assert.ok(await store.createAudit({ framework: "gdpr", company: "B" }));
+  } finally { delete process.env.CICERO_STORAGE_LIMIT; Object.assign(storage.used, { writes: 0, reads: 0 }); }
+});
+
 test("every standard says what to gather", async () => {
   const { frameworks } = await import("../lib/frameworks/index.ts"), { toGather } = await import("../lib/frameworks/gather.ts");
   for (const f of frameworks) {

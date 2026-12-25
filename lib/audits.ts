@@ -4,6 +4,7 @@ import type { Chunk } from "./evidence.ts";
 import { getFramework, type Requirement } from "./frameworks/index.ts";
 import { UserError } from "./llm.ts";
 import { parseFile, type Part } from "./parse-files.ts";
+import { storageLeft } from "./spend.ts";
 import { readJson, remove, update, writeJson } from "./storage.ts";
 import {
   type Audit, type AuditDetail, type AuditListItem, type Activity, type Doc, type Finding, type Profile, type Question, type Verdict,
@@ -87,6 +88,7 @@ export async function createAudit(o: { framework: string; company: string; audit
   if (!f) throw new UserError("Unknown standard.");
   const company = String(o.company ?? "").trim().slice(0, 200);
   if (!company) throw new UserError("Enter the company name.");
+  await storageLeft();
   const out = (f.optional ?? []).filter((x) => o.leaveOut?.includes(x.key));
   const at = now();
   const s: State = {
@@ -178,6 +180,7 @@ export async function setAction(id: string, findingId: number, o: { owner?: stri
 export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer, pages: number[]) => Promise<{ parts: Part[]; unsure: number[] }>): Promise<Doc> {
   const { data: before } = await load(id);
   if (before.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
+  await storageLeft();
   const hash = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 32);
   const twin = before.documents.find((d) => d.hash === hash && d.status === "ready");
   if (twin) throw new UserError(`This is the same file as ${twin.name}, which is already here.`);

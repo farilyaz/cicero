@@ -5,6 +5,7 @@ import { z } from "zod";
 import { detail, documentText, load, note, stateKey, syncIndex, textKey, type State } from "./audits.ts";
 import { getFramework } from "./frameworks/index.ts";
 import { UserError } from "./llm.ts";
+import { storageLeft } from "./spend.ts";
 import { remove, writeJson } from "./storage.ts";
 import { emptyProfile, profileFields, stageKeys, verdicts, type Verdict } from "./types.ts";
 
@@ -84,6 +85,7 @@ const unusable = () => new UserError("This isn’t a Cicero copy, or it is damag
 /** Always makes a new audit, so a copy can never overwrite one that exists. */
 export async function restoreAudit(bytes: Buffer) {
   if (bytes.length > LIMIT) throw new UserError("This file is too large to be a Cicero copy.");
+  await storageLeft();
   let raw: unknown;
   try { raw = JSON.parse((await promisify(gunzip)(bytes, { maxOutputLength: UNPACKED })).toString("utf8")); } catch { throw unusable(); }
   const parsed = Copy.safeParse(raw);

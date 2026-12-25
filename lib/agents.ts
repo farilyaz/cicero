@@ -14,7 +14,7 @@ import {
 } from "./types.ts";
 import { Plan, compare, hits, outline, sheetsIn } from "./compare.ts";
 import { COUNTED } from "./tables.ts";
-import { budgetLeft, metered, overLimit, recordSpend } from "./spend.ts";
+import { budgetLeft, metered, overLimit, recordSpend, storageLeft } from "./spend.ts";
 
 const CONCURRENCY = Number(process.env.CICERO_CONCURRENCY) || 4;
 /** Below this size every auditor reads everything, and the repeated text is billed at the cached rate. */
@@ -141,6 +141,7 @@ export async function kick(origin: string, id: string) {
 export async function startAudit(id: string, actor = "You", gapsOnly = false) {
   if (!apiKey()) throw new UserError("OPENAI_API_KEY isn’t set. Add it in Vercel, then redeploy.");
   await budgetLeft();
+  await storageLeft();
   const r = await update<State>(store.stateKey(id), null, (s) => {
     const { run } = s.audit;
     if (run.status === "running") throw new UserError("This audit is already running.");

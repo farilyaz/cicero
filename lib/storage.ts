@@ -19,8 +19,12 @@ export class Conflict extends Error { message = "Someone else changed this at th
 export const strongTag = (etag: string) => etag.replace(/^W\//, "");
 export type Stored<T> = { data: T; etag: string };
 
+/** What this process has asked of the store and not yet added to the tally. Vercel's free plan locks the store when a month's allowance is used up. */
+export const used = { writes: 0, reads: 0 };
+
 /** fresh skips the CDN cache. Every fresh read counts toward Blob's monthly quota, so it is only used for data that changes. */
 export async function readBytes(key: string, fresh = true): Promise<Stored<Buffer> | null> {
+  used.reads++;
   if (onBlob()) {
     const r = await get(key, { access: "private", useCache: !fresh, headers: { "accept-encoding": "identity" } });
     if (!r || r.statusCode !== 200) return null;
@@ -37,6 +41,7 @@ export async function readJson<T>(key: string, fresh = true): Promise<Stored<T> 
 /** etag null means the key must not exist yet. A lost race throws Conflict instead of overwriting. */
 export async function writeJson(key: string, data: unknown, etag: string | null): Promise<string> {
   const body = JSON.stringify(data);
+  used.writes++;
   if (onBlob()) {
     try {
       const r = await put(key, body, { access: "private", contentType: "application/json", addRandomSuffix: false, cacheControlMaxAge: 3600, ...(etag ? { ifMatch: etag } : { allowOverwrite: false }) });
