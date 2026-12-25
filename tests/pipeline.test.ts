@@ -487,6 +487,10 @@ test("custom audits, wrapping, search and bad files", async () => {
   await assert.rejects(add(b.id, "sheet.csv", "a,b\n1,2", "questionnaire"), /question column/);
   const { explain } = await import("../lib/llm.ts"), { BlobError, BlobStoreSuspendedError } = await import("@vercel/blob");
   assert.match(explain(new BlobStoreSuspendedError()), /not deleted/);
+  const { noKey } = await import("../lib/llm.ts");
+  assert.match(noKey().message, /\.env\.local/, "on a computer, nobody is sent to Vercel");
+  process.env.VERCEL = "1";
+  try { assert.match(noKey().message, /in Vercel, then redeploy/); } finally { delete process.env.VERCEL; }
   assert.match(explain(new BlobError("Failed to fetch blob: 403 Forbidden")), /not deleted/);
   assert.equal(storage.strongTag('W/"abc"'), '"abc"');
   await assert.rejects(store.load("../../etc"), /no longer exists/);

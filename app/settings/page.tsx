@@ -50,7 +50,7 @@ export default function SettingsPage() {
       <section className="mt-10 text-sm text-soft">
         <h2 className="mb-1 text-lg font-semibold text-ink">Where data goes</h2>
         <p>Uploaded files are read and then dropped. Their text and the audit results are kept until you delete the audit. Text needed for each check is sent to OpenAI, with response storage turned off.</p>
-        <p className="mt-2">There is no login, so anyone with the address can see, change and delete every audit.</p>
+        <p className="mt-2">{data.hosted ? "There is no login, so anyone with the address can see, change and delete every audit." : "Cicero is running on this computer, and other computers can’t open it. Audits are in its data folder, so back that up."}</p>
       </section>
     </div>
   );

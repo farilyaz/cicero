@@ -19,14 +19,21 @@ Cicero audits a company from its own documents. Pick a standard, upload policies
 
 ## Run it on a computer
 
-Needs Node.js 22.13 or later. Copy `.env.example` to `.env.local`, add the key, then:
+1. Install Node.js 22.13 or later from https://nodejs.org.
+2. In a terminal, go to this folder and install what Cicero needs. This is done once:
 
-```bash
-npm install
-npm run dev
-```
+   ```bash
+   npm install
+   ```
+3. Copy the file `.env.example`, name the copy `.env.local`, and put your OpenAI key after `OPENAI_API_KEY=`. Git ignores this file, so the key is never uploaded.
+4. Start Cicero, and keep the terminal open while you use it:
 
-Open http://localhost:4310. Without a Blob store, data goes to `./data`.
+   ```bash
+   npm run dev
+   ```
+5. Open http://localhost:4310. **Settings > Test key** shows whether the key works.
+
+Audits are saved in the `data` folder, and other computers can't open the site. To bring an audit over from the hosted site, use **Download a copy** on its Report tab there, then **Restore from a copy** on the New audit page here.
 
 ## What it covers
 

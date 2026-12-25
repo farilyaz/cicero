@@ -4,7 +4,7 @@ import * as store from "./audits.ts";
 import type { State } from "./audits.ts";
 import { findSteering, normalize, renderChunks, searcher, terms, verifyQuotes, withhold, type Chunk } from "./evidence.ts";
 import { getFramework } from "./frameworks/index.ts";
-import { UserError, apiKey, ask, explain } from "./llm.ts";
+import { UserError, apiKey, ask, explain, noKey } from "./llm.ts";
 import { agree, joinTables, scanBlocks, tableParts, type Page } from "./joined-tables.ts";
 import { extOf, imageTypes, split, type Part } from "./parse-files.ts";
 import { Conflict, readJson, update, writeJson } from "./storage.ts";
@@ -139,7 +139,7 @@ export async function kick(origin: string, id: string) {
 
 /** Marks the audit as running. The caller then starts the first slice. */
 export async function startAudit(id: string, actor = "You", gapsOnly = false) {
-  if (!apiKey()) throw new UserError("OPENAI_API_KEY isn’t set. Add it in Vercel, then redeploy.");
+  if (!apiKey()) throw noKey();
   await budgetLeft();
   await storageLeft();
   const r = await update<State>(store.stateKey(id), null, (s) => {

@@ -18,7 +18,7 @@ export class UserError extends Error {}
 
 export function client(): OpenAI {
   const key = apiKey();
-  if (!key) throw new UserError("OPENAI_API_KEY isn’t set. Add it in Vercel, then redeploy.");
+  if (!key) throw noKey();
   return new OpenAI({ apiKey: key, maxRetries: 5, timeout: 90_000 });
 }
 
@@ -65,6 +65,10 @@ export async function ask<T extends z.ZodType>(o: {
   throw new Error(`The model gave an unusable answer: ${last instanceof Error ? last.message.slice(0, 200) : last}`);
 }
 
+/** Where settings are changed, which depends on where Cicero runs. */
+export const settingsPlace = () => (process.env.VERCEL ? "in Vercel, then redeploy" : "in the file .env.local, then restart Cicero");
+export const noKey = () => new UserError(`OPENAI_API_KEY isn’t set. Add it ${settingsPlace()}.`);
+
 // Reading from a paused store gives a plain 403 instead of the error made for it.
 const paused = (e: unknown) => e instanceof BlobStoreSuspendedError || (e instanceof BlobError && /failed to fetch blob: 403/i.test(e.message));
 
@@ -73,7 +77,7 @@ export function explain(e: unknown): string {
   if (paused(e)) return "Vercel has paused this site’s storage, usually because the free monthly limit was reached. Your audits are not deleted. On the free plan it comes back after 30 days, or at once if you upgrade.";
   if (e instanceof BlobServiceRateLimited || e instanceof BlobServiceNotAvailable) return "Vercel’s storage is busy. Wait a minute, then try again.";
   if (e instanceof OpenAI.APIError) {
-    if (e.status === 401) return "OpenAI rejected the API key. Replace OPENAI_API_KEY in Vercel, then redeploy.";
+    if (e.status === 401) return `OpenAI rejected the API key. Replace OPENAI_API_KEY ${settingsPlace()}.`;
     if (e.status === 403 || e.status === 404) return `This key can’t use the model ${modelId()}. Set CICERO_MODEL to one it can use.`;
     if (e.status === 429) return e.code === "insufficient_quota"
       ? "Your OpenAI account has no credit left. Add credit, then continue the audit."

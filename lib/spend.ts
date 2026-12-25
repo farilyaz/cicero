@@ -1,4 +1,4 @@
-import { UserError } from "./llm.ts";
+import { UserError, settingsPlace } from "./llm.ts";
 import { onBlob, readJson, update, used } from "./storage.ts";
 import { emptyUsage } from "./types.ts";
 
@@ -22,7 +22,7 @@ export async function spent(): Promise<number> {
 export const overLimit = () => {
   const d = new Date();
   const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-  return new UserError(`This month’s AI spending limit of $${monthlyLimit()} has been reached. It resets on ${next}. To raise it, change CICERO_MONTHLY_LIMIT in Vercel, then redeploy.`);
+  return new UserError(`This month’s AI spending limit of $${monthlyLimit()} has been reached. It resets on ${next}. To raise it, change CICERO_MONTHLY_LIMIT ${settingsPlace()}.`);
 };
 
 /** What may still be spent this month. Throws when nothing is left. */
