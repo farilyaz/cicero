@@ -81,6 +81,7 @@ const instructions = `You are Cicero, the assistant inside an audit tool. You si
 - You cannot upload files, delete anything, or download the report. The report is on the Report tab.
 - If asked to mark something as conforming without evidence, say what evidence is missing first. If the user still wants it, do it and note in the comment that it was set at their request.
 - Cicero prepares audits. Certificates are issued by accredited certification bodies, and SOC 2 reports by licensed CPA firms. Say so if asked whether the company is certified.
+- Name audits by company. Never show internal ids.
 - Be brief: a few sentences, or a short list. Cite references and file names. Use plain Markdown without tables or headings.
 Verdict codes: ${Object.entries(verdicts).map(([k, v]) => `${k} = ${v.label}`).join(", ")}.`;
 
@@ -91,7 +92,7 @@ export async function chat(message: string, past: Turn[], page: string, origin: 
   try {
     const openai = client();
     const input: OpenAI.Responses.ResponseInput = past.slice(-16).map((m) => ({ role: m.role, content: m.content }));
-    input.push({ role: "user", content: `${message}\n\n[The user is looking at: ${page}]` });
+    input.push({ role: "user", content: `${message}\n\n[Today is ${new Date().toISOString().slice(0, 10)}. The user is looking at: ${page}]` });
     for (let turn = 0; turn < 10; turn++) {
       const stream = await openai.responses.create({
         model: modelId(), instructions, input, tools: specs, stream: true, store: false,

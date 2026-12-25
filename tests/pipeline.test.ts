@@ -55,6 +55,7 @@ test("a full ISO 27001 run", async () => {
   const judged = (mock.state.bodies as { shared: string; text?: { format: { name: string } } }[]).filter((x) => x.text?.format.name === "judgement");
   assert.equal(new Set(judged.map((x) => x.shared)).size, 1, "every auditor call shares one cached prefix");
   assert.ok(judged[0].shared.includes("Approved by Mara Oduya"));
+  assert.match(judged[0].shared, new RegExp(`Audit date: ${s.audit.run.startedAt.slice(0, 10)}`), "auditors know the date, so they can see what is overdue");
   assert.ok(mock.state.bodies.every((x: { store: boolean }) => x.store === false));
   assert.equal((await store.listAudits())[0].status, "done");
 

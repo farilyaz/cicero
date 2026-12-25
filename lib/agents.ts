@@ -41,7 +41,8 @@ Rules:
 - A policy shows intent. Where the requirement is about doing something (reviews, tests, training, audits), look for records that it was done, and compare actual frequency and results with what the policy promises. A mismatch is a nonconformity.
 - An NC needs a quote that shows the failure itself. If your gap would say that the sources "do not show", "do not demonstrate" or "do not include" something, that is silence: choose NE, and say in the comment which parts are shown.
 - unproven: the parts of the requirement that no source shows. List only parts the requirement itself names, not ideal practice. C and O need this list to be empty.
-- Auditors work from samples. One dated record that an activity was done as required proves it, unless another source contradicts it; do not ask for a complete history. But where the requirement itself names a frequency, number or deadline, the records must show that it was kept. A clear statement in an approved document proves that something is defined, assigned or published, even in different words. It does not prove that a recurring activity takes place.
+- Auditors work from samples. One dated record that an activity was done as required proves it, unless another source contradicts it; do not ask for a complete history. But where the requirement itself names a frequency, number or deadline, the records must show that it was kept over the latest full period up to the audit date: one dated record within the last year for something yearly, two for something twice a year.
+- Compare dates with the audit date. A review, test or renewal that a source says was due before then, with no record of it, is overdue: that is a failure, not silence. Something due later is not a gap. A clear statement in an approved document proves that something is defined, assigned or published, even in different words. It does not prove that a recurring activity takes place.
 - Report a failure under the requirement it directly concerns. Do not repeat it under loosely related ones.
 - A company's own questionnaire answer is a claim. On its own it supports at most O.
 - Every C, O and NC verdict needs at least one quote, copied word for word from a source, with that source's id. Quotes are checked by software and invented ones are discarded.
@@ -312,9 +313,12 @@ function gather(corpus: Corpus, queries: string[], each: number): Chunk[] {
   return corpus.chunks.filter((c) => found.has(c));
 }
 
+/** The date findings are judged against. Fixed for a whole run, even one that passes midnight. */
+export const auditDay = (audit: State["audit"]) => (/^\d{4}-\d\d-\d\d$/.test(audit.profile.auditDate) ? audit.profile.auditDate : audit.run.startedAt.slice(0, 10));
+
 // Everything before the task is identical between calls when all documents are read in full, so it can be cached.
 const brief = (audit: State["audit"], corpus: Corpus, chunks: Chunk[], task: string) => {
-  const context = `Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\n\n`;
+  const context = `Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nAudit date: ${auditDay(audit)}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\n\n`;
   return corpus.full ? { shared: context, input: task } : { input: context + task };
 };
 
