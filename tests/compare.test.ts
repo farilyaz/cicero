@@ -91,3 +91,8 @@ test("a list kept in a tab for each month is one list", async () => {
 test("tables with other headings are never put together", async () => {
   assert.equal((await sheets({ "staff.csv": staff, "accounts.csv": accounts })).length, 2);
 });
+
+test("a tab with a single row still counts when it belongs to a list", async () => {
+  const s = sheetsIn(await book({ Jan: done("Ann Smith", "Bo Li", "Zed Oh"), Feb: done("Cy Ek"), Mar: done(), Notes: [["Contact", "Room", "Phone"], ["Ann", "B2", "x"]] }));
+  assert.deepEqual(s.map((x) => [x.sheet, x.rows.length]), [["Jan and Feb together", 4], ["Jan", 3], ["Feb", 1]]);
+});

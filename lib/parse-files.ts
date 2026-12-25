@@ -4,7 +4,7 @@ import mammoth from "mammoth";
 import { extractTextItems, getDocumentProxy } from "unpdf";
 import { joinTables, tableParts, type Block } from "./joined-tables.ts";
 import { readTables } from "./pdf-tables.ts";
-import { BLANK, COUNTED, findTable, tally, type Row } from "./tables.ts";
+import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
 
 export type Part = {
   locator: string; text: string;
@@ -130,7 +130,7 @@ export function findQuestions(wb: ExcelJS.Workbook): ParsedQuestion[] {
 }
 
 function sheetParts(wb: ExcelJS.Workbook): Part[] {
-  const out: Part[] = [];
+  const out: Part[] = [], sheets: { name: string; rows: Row[] }[] = [];
   wb.eachSheet((ws) => {
     const rows: Row[] = [];
     ws.eachRow((row, n) => {
@@ -142,14 +142,18 @@ function sheetParts(wb: ExcelJS.Workbook): Part[] {
       });
       if (cells.some(Boolean)) rows.push({ n, cells });
     });
-    const table = findTable(rows), records = new Set(table?.rows);
-    if (table) out.push(...split(tally(table), `${ws.name}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head })));
+    sheets.push({ name: ws.name, rows });
+  });
+  const tables = findTables(sheets.map((s) => s.rows));
+  sheets.forEach(({ name, rows }, k) => {
+    const table = tables[k], records = new Set(table?.rows);
+    if (table) out.push(...split(tally(table), `${name}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head })));
     const heading = table ? `Columns: ${table.head.filter(Boolean).join(" | ")}` : "";
     const repeat = heading && heading.length <= 600 ? heading : "";
 
     let lines: string[] = [], cells: [number, string[]][] = [], size = 0, first = 0, last = 0;
     const flush = () => {
-      if (lines.length) out.push(...split([...(repeat && records.size && first > table!.rows[0].n ? [repeat] : []), ...lines].join("\n"), `${ws.name}, rows ${first}–${last}`).map((p, i) => (i || !cells.length ? p : { ...p, cells })));
+      if (lines.length) out.push(...split([...(repeat && records.size && first > table!.rows[0].n ? [repeat] : []), ...lines].join("\n"), `${name}, rows ${first}–${last}`).map((p, i) => (i || !cells.length ? p : { ...p, cells })));
       lines = []; cells = []; size = 0;
     };
     for (const r of rows) {
@@ -204,9 +208,10 @@ function gridOf(table: string): Row[] {
 function wordTables(html: string): { html: string; parts: Part[] } {
   const parts: Part[] = [];
   let no = 0;
-  const shown = html.replace(/<table[^>]*>((?:(?!<table)[\s\S])*?)<\/table>/g, (whole, inner: string) => {
+  const pattern = /<table[^>]*>((?:(?!<table)[\s\S])*?)<\/table>/g, grids = [...html.matchAll(pattern)].map((m) => gridOf(m[1])), tables = findTables(grids);
+  const shown = html.replace(pattern, (whole) => {
+    const grid = grids[no], table = tables[no];
     no++;
-    const grid = gridOf(inner), table = findTable(grid);
     // Policies often open with a two-column box of details, such as owner and version. That is not a register.
     if (!table || table.head.filter(Boolean).length < 3) return whole;
     const cells = table.rows.map((r): [number, string[]] => [r.n, r.cells]);

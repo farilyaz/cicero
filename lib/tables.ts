@@ -10,7 +10,7 @@ export const BLANK = "(blank)";
 const filled = (cells: string[]) => cells.filter(Boolean).length;
 
 /** Finds the heading row by shape. Returns null when the sheet is not a table, such as a page of notes. */
-export function findTable(rows: Row[]): Table | null {
+export function findTable(rows: Row[], least = 3): Table | null {
   const widest = Math.max(0, ...rows.slice(0, 40).map((r) => filled(r.cells)));
   if (widest < 2) return null;
   const at = rows.slice(0, 20).findIndex(({ cells }) => {
@@ -25,7 +25,14 @@ export function findTable(rows: Row[]): Table | null {
     // With two columns, a name with nothing beside it is a record with a gap, not a footnote.
     if (has >= Math.max(2, wide * 0.4) || (wide === 2 && has === 1 && r.cells[head.findIndex(Boolean)])) records.push(r); else notes.push(r.n);
   }
-  return records.length >= 3 ? { head, rows: records, notes } : null;
+  return records.length >= least ? { head, rows: records, notes } : null;
+}
+
+const heading = (t: Table) => t.head.filter(Boolean).map((h) => h.toLowerCase().replace(/\s+/g, " ")).sort().join("|");
+/** The tables of one file. One or two rows are too few to tell a table by, unless another in the file has the same headings, as in a quiet month's tab. */
+export function findTables(sheets: Row[][]): (Table | null)[] {
+  const found = sheets.map((rows) => findTable(rows)), known = new Set(found.flatMap((t) => (t ? [heading(t)] : [])));
+  return found.map((t, i) => { const small = t ?? findTable(sheets[i], 1); return small && known.has(heading(small)) ? small : null; });
 }
 
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

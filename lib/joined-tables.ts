@@ -1,4 +1,4 @@
-import { BLANK, COUNTED, findTable, tally, type Row, type Table } from "./tables.ts";
+import { BLANK, COUNTED, findTable, findTables, tally, type Row, type Table } from "./tables.ts";
 import { split, type Part } from "./parse-files.ts";
 
 /** A table as it stands on one slide or scanned page. */
@@ -14,7 +14,8 @@ const plain = (row: string[]) => row.join("|").toLowerCase().replace(/\s/g, "");
  */
 export function joinTables(blocks: Block[], unread: number[] = []): { tables: Joined[]; unsure: number[] } {
   const all: Joined[] = [], unsure = new Set<number>();
-  for (const { page, rows, torn } of blocks) {
+  const found = findTables(blocks.map((b) => b.rows.map((cells, i) => ({ n: i + 1, cells }))));
+  for (const [b, { page, rows, torn }] of blocks.entries()) {
     const width = Math.max(0, ...rows.map((r) => r.length));
     if (width < 3 || !rows.length) continue;
     const even = !torn && rows.every((r) => r.length === width);
@@ -30,7 +31,7 @@ export function joinTables(blocks: Block[], unread: number[] = []): { tables: Jo
     const values = [...rows.slice(1), ...(before?.rows.map((r) => r.cells) ?? [])];
     const data = rows[0].some((c, i) => c && values.some((r) => r[i] === c));
     if (data && before) { add(before, rows); continue; }
-    const table = findTable(rows.map((cells, i) => ({ n: i + 1, cells })));
+    const table = found[b];
     if (!table) {
       // A few rows on their own may be the end of the table before, or a small table of another kind.
       if (before && !data) { before.unsure = true; unsure.add(page); }

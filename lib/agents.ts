@@ -60,7 +60,7 @@ ${NAMING}- A source marked "${COUNTED}" gives exact figures over every row of a 
 - A company's own questionnaire answer is a claim. On its own it supports at most O.
 - Every C, O and NC verdict needs at least one quote, copied word for word from a source, with that source's id. Quotes are checked by software and invented ones are discarded.
 - comment: 1 to 3 plain sentences stating what was found, naming documents, dates and numbers. Do not restate the question. For NE, mention a document only if it bears on this requirement; if none does, write just "No supplied document covers this."
-- gap: what is missing or wrong, as a manager would say it: "No risk assessment was supplied", not "evidence is unestablished". Empty for C and NA.
+- gap: what is missing or wrong, as a manager would say it: "No risk assessment was supplied", not "evidence is unestablished". When a source lists the people, suppliers or items concerned, name each of them, or the first ten and how many more. Empty for C and NA.
 - recommendation: one concrete action that would close the gap. Always give one for O, NC and NE. Empty for C and NA.
 
 ${DATA_RULE}`;
