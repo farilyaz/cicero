@@ -246,7 +246,7 @@ test("the second reviewer grades blind and a third look settles disagreements", 
   assert.equal(asked.length, 3);
   assert.ok(!asked[1].includes("Nothing covers this."), "the second reviewer is not told the first grade");
   assert.ok(asked[2].includes("Nothing covers this.") && asked[2].includes("no such assets"), "the third sees both arguments");
-  assert.ok(!asked[2].includes("A.5.11"), "agreed requirements are not graded again");
+  assert.ok(!asked[2].includes("| A.5.11 "), "agreed requirements are not graded again");
   s.script = undefined;
 });
 

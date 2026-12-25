@@ -46,6 +46,7 @@ Rules:
 - Compare dates with the audit date. A review, test or renewal that a source says was due before then, with no record of it, is overdue: that is a failure, not silence. Something due later is not a gap. A clear statement in an approved document proves that something is defined, assigned or published, even in different words. It does not prove that a recurring activity takes place.
 - A missed activity is proven only by a source that lists every time it was done, such as a log or register with gaps in it, or by one that says it was missed. A document that mentions the latest time is not such a list. It is no sign that earlier ones were missed.
 - Report a failure only under a requirement whose own words name the activity that failed. Late patching fails a requirement to patch on time. It does not fail one about approving software, owning assets or running operations in general, even though they are related. Judge those on their own words, as if the failure had not been found.
+- You see the headings of every requirement in the audit. Leave a failure to the one that names it most directly, even if it is not among those you were asked to assess. A requirement about principles, overall responsibility or the system as a whole does not fail, drop to O or become NE because of a failure that a more specific heading covers. The same goes for O: the improvement must concern what this requirement asks for, and not repeat another one's failure, such as a late reply where another heading covers response times.
 - A company's own questionnaire answer is a claim. On its own it supports at most O.
 - Every C, O and NC verdict needs at least one quote, copied word for word from a source, with that source's id. Quotes are checked by software and invented ones are discarded.
 - comment: 1 to 3 plain sentences stating what was found, naming documents, dates and numbers. Do not restate the question. For NE, mention a document only if it bears on this requirement; if none does, write just "No supplied document covers this."
@@ -311,12 +312,13 @@ export async function transcribe(name: string, bytes: Buffer, pages: number[]): 
 
 // 2. Control auditors
 
-type Corpus = { chunks: Chunk[]; full: boolean; index: string; find: (query: string, limit: number) => Chunk[] };
+type Corpus = { chunks: Chunk[]; full: boolean; index: string; /** Every requirement's heading, so a failure can be left to the one that names it. */ headings: string; find: (query: string, limit: number) => Chunk[] };
 
 function corpusOf(ctx: Ctx): Corpus {
   const chunks = ctx.text;
   const index = ctx.state.documents.filter((d) => d.chars).map((d) => `- ${d.name}: ${d.docType}. ${d.summary}`).join("\n");
-  return { chunks, full: chunks.reduce((n, c) => n + c.text.length, 0) <= FULL_READ_CHARS, index, find: searcher(chunks) };
+  const headings = ctx.state.findings.map((f) => `${f.ref} ${f.title.slice(0, 100)}`).join("; ");
+  return { chunks, headings, full: chunks.reduce((n, c) => n + c.text.length, 0) <= FULL_READ_CHARS, index, find: searcher(chunks) };
 }
 
 function gather(corpus: Corpus, queries: string[], each: number): Chunk[] {
@@ -330,7 +332,7 @@ export const auditDay = (audit: State["audit"]) => (/^\d{4}-\d\d-\d\d$/.test(aud
 
 // Everything before the task is identical between calls when all documents are read in full, so it can be cached.
 const brief = (audit: State["audit"], corpus: Corpus, chunks: Chunk[], task: string) => {
-  const context = `Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nAudit date: ${auditDay(audit)}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\n\n`;
+  const context = `Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nAudit date: ${auditDay(audit)}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\nAll requirements in this audit, each judged separately: ${corpus.headings}\n\n`;
   return corpus.full ? { shared: context, input: task } : { input: context + task };
 };
 
