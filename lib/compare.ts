@@ -128,6 +128,9 @@ export function compare(check: Check, sheets: Sheet[], auditDate: string): strin
   return lines.join("\n");
 }
 
+/** Whether a comparison turned up any rows. */
+export const hits = (text: string) => /^- (Row|Also)/m.test(text);
+
 /** What the model is told about each table: its columns, figures and first rows. */
 export const outline = (sheets: Sheet[]) => sheets.map((s, i) =>
   `<table number="${i + 1}" file="${s.file.replace(/["<>]/g, "")}" sheet="${s.sheet.replace(/["<>]/g, "")}">\n${s.figures.replace(/<(\/?)(table|source)/gi, "‹$1$2")}\nFirst rows:\n${s.rows.slice(0, 3).map((r) => s.head.map((h, k) => (h ? short(r.cells[k] ?? "") || "(blank)" : "")).filter(Boolean).join(" | ")).join("\n").replace(/<(\/?)(table|source)/gi, "‹$1$2")}\n</table>`).join("\n");
