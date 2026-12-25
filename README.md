@@ -62,6 +62,10 @@ Uploaded files are read and dropped. Their text and the audit results are kept i
 
 **Check gaps only** keeps results that already passed and checks the rest against the current files. **Check everything** starts over. Results a person changed are kept either way.
 
+## Still needed
+
+After a run, the Documents tab lists what the company has yet to send, grouped by document, with the requirements each one would settle. It downloads as an Excel sheet to send to them.
+
 ## Following up
 
 Each open requirement can have an owner and a due date, and be marked as fixed. That never changes its result: upload the proof and check the gaps to confirm it. Owners and dates appear in the PDF register and the Excel sheet.

@@ -78,7 +78,7 @@ export function Workspace({ id }: { id: string }) {
       </div>
       <div role="tabpanel" className="pt-6">
         {tab === "overview" ? <Overview data={data} counts={counts} go={go} /> : null}
-        {tab === "documents" ? <Documents data={data} reload={reload} view={setViewing} /> : null}
+        {tab === "documents" ? <Documents data={data} reload={reload} view={setViewing} go={go} /> : null}
         {tab === "requirements" ? <Requirements data={data} openId={Number(params.get("open")) || null} filter={params.get("show")} go={go} reload={reload} view={setViewing} /> : null}
         {tab === "questionnaires" ? <Questionnaires data={data} view={setViewing} go={go} /> : null}
         {tab === "report" || edited ? <div hidden={tab !== "report"}><Report data={data} reload={reload} onEdit={setEdited} /></div> : null}

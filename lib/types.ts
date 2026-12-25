@@ -137,14 +137,30 @@ export const idleRun: Run = { status: "idle", stages: [], startedAt: "", finishe
 
 export type Conclusion = { summary: string; strengths: string[]; priorities: string[] };
 
+/** One document or record the company still has to send, and the findings (by id) it would settle. */
+export type Request = { item: string; detail: string; findings: number[] };
+
 export type Audit = {
   id: string; framework: string; auditType: string; company: string; profile: Profile; run: Run;
-  conclusion: Conclusion | null; createdAt: string; updatedAt: string; logos: { body: boolean; company: boolean };
+  conclusion: Conclusion | null; requests?: Request[]; createdAt: string; updatedAt: string; logos: { body: boolean; company: boolean };
 };
 export type Counts = Record<Verdict, number>;
 export type AuditListItem = { id: string; company: string; framework: string; auditType: string; status: Run["status"]; counts: Counts; createdAt: string };
 export type Activity = { id: number; at: string; actor: string; text: string };
 export type AuditDetail = { audit: Audit; findings: Finding[]; documents: Doc[]; questions: Question[]; activity: Activity[] };
+
+/** What is still missing right now. Settled requirements drop out, and any the grouping missed get a line of their own. */
+export function stillNeeded(audit: Pick<Audit, "requests">, findings: Finding[]) {
+  const open = new Map(findings.filter((f) => f.verdict === "NE").map((f) => [f.id, f]));
+  const listed = new Set<number>();
+  const out = (audit.requests ?? []).flatMap((r) => {
+    const list = [...new Set(r.findings)].flatMap((id) => open.get(id) ?? []);
+    list.forEach((f) => listed.add(f.id));
+    return list.length ? [{ item: r.item, detail: r.detail, findings: list }] : [];
+  }).sort((a, b) => b.findings.length - a.findings.length);
+  for (const f of open.values()) if (!listed.has(f.id)) out.push({ item: f.title, detail: f.recommendation || f.gap, findings: [f] });
+  return out;
+}
 
 export function countVerdicts(list: { verdict: Verdict }[]): Counts {
   const counts: Counts = { PENDING: 0, C: 0, O: 0, NC_MINOR: 0, NC_MAJOR: 0, NE: 0, NA: 0 };

@@ -1,7 +1,7 @@
 "use client";
-import { FileText, Sheet, Trash2, Upload, X } from "lucide-react";
+import { Download, FileText, Sheet, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AuditDetail } from "@/lib/types";
+import { stillNeeded, type AuditDetail } from "@/lib/types";
 import { call, refreshAll } from "./client";
 import { ErrorNote } from "./marks";
 import type { Viewing } from "./workspace";
@@ -10,12 +10,13 @@ const accept = ".pdf,.docx,.xlsx,.csv,.txt,.md,.pptx,.png,.jpg,.jpeg,.webp";
 const DIRECT = 4_000_000, LIMIT = 30 * 1024 * 1024;
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
-export function Documents({ data, reload, view }: { data: AuditDetail; reload: () => Promise<void>; view: (v: Viewing) => void }) {
+export function Documents({ data, reload, view, go }: { data: AuditDetail; reload: () => Promise<void>; view: (v: Viewing) => void; go: (tab: string, extra?: string) => void }) {
   const { audit, documents } = data;
   const [queue, setQueue] = useState<string[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   const [over, setOver] = useState(false);
   const locked = audit.run.status === "running";
+  const needed = audit.run.status === "done" ? stillNeeded(audit, data.findings) : [];
 
   async function upload(files: File[], kind = "auto") {
     setErrors([]); setQueue(files.map((f) => f.name));
@@ -74,6 +75,23 @@ export function Documents({ data, reload, view }: { data: AuditDetail; reload: (
             </li>
           ))}
         </ul>
+      ) : null}
+      {needed.length ? (
+        <section className="pt-4">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <div><h2 className="font-semibold">Still needed</h2><p className="text-sm text-soft">What to ask the company for. Upload it here, then check the gaps.</p></div>
+            <a className="btn" href={`/api/audits/${audit.id}/report?format=requests`}><Download className="size-4" />Download as Excel</a>
+          </div>
+          <ol className="divide-y divide-line border-y border-line text-sm">
+            {needed.map((r) => (
+              <li key={r.findings[0].id + r.item} className="py-3">
+                <p className="font-medium">{r.item}</p>
+                <p className="max-w-prose">{r.detail}</p>
+                <p className="mt-1 flex flex-wrap gap-x-2.5 gap-y-1 text-soft">For {r.findings.map((f) => <button key={f.id} title={f.title} className="tabular-nums text-tyrian hover:underline" onClick={() => go("requirements", `&open=${f.id}`)}>{f.ref}</button>)}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
       ) : null}
     </div>
   );

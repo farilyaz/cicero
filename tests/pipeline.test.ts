@@ -52,6 +52,17 @@ test("a full ISO 27001 run", async () => {
   assert.equal(by("A.7.1").comment, "Handled by the landlord.", "a person's decision survives the run");
   assert.equal(s.audit.profile.employees, "84");
   assert.ok(s.audit.run.usage.cost > 0);
+  const { stillNeeded } = await import("../lib/types.ts");
+  const needed = stillNeeded(s.audit, s.findings), ne = s.findings.filter((f) => f.verdict === "NE");
+  assert.deepEqual(needed.map((r) => r.item).slice(0, 2), ["Policy register", "Risk treatment plan"], "the document that settles most comes first");
+  assert.equal(needed.length, 3, "a gap the model left out gets its own line");
+  assert.deepEqual(needed.flatMap((r) => r.findings.map((f) => f.id)).sort((a, b) => a - b), ne.map((f) => f.id).sort((a, b) => a - b), "every gap is listed and unknown ids are dropped");
+  assert.equal(stillNeeded({ ...s.audit, requests: undefined }, s.findings).length, ne.length, "older audits still get a list");
+  const settled = s.findings.map((f) => ({ ...f, verdict: "C" as const }));
+  assert.equal(stillNeeded(s.audit, settled).length, 0);
+  const asks = new ExcelJS.Workbook();
+  await asks.xlsx.load((await out.requestsWorkbook(s)) as unknown as ArrayBuffer);
+  assert.equal(asks.getWorksheet("Evidence requests")!.rowCount, 4);
   const judged = (mock.state.bodies as { shared: string; text?: { format: { name: string } } }[]).filter((x) => x.text?.format.name === "judgement");
   assert.equal(new Set(judged.map((x) => x.shared)).size, 1, "every auditor call shares one cached prefix");
   assert.ok(judged[0].shared.includes("Approved by Mara Oduya"));

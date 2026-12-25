@@ -80,6 +80,7 @@ const Answers = z.object({
     evidence: z.array(z.object({ source: z.number(), quote: z.string() })),
   })),
 });
+const Requests = z.object({ requests: z.array(z.object({ item: z.string(), detail: z.string(), ids: z.array(z.number().int()) })) });
 const Closing = z.object({ summary: z.string(), strengths: z.array(z.string()), priorities: z.array(z.string()) });
 
 type Ctx = { id: string; state: State; signal: AbortSignal; deadline: number; mark: () => void; text: Chunk[] };
@@ -135,6 +136,7 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
       }
     }
     s.audit.conclusion = null;
+    s.audit.requests = undefined;
     s.audit.run = {
       status: "running", startedAt: new Date().toISOString(), finishedAt: "", error: "", usage: resume ? run.usage : { ...emptyUsage },
       // Files may have been added since, so every stage looks again for work it has not done.
@@ -446,11 +448,22 @@ async function conclude(ctx: Ctx, begin: (left: number) => () => void) {
   const counts = countVerdicts(findings);
   const outcome = outcomes[outcomeOf(counts)];
   const notable = findings.filter((f) => f.verdict !== "C" && f.verdict !== "NA");
-  const c = await ask({
+  const missing = findings.filter((f) => f.verdict === "NE");
+  const grouping = missing.length < 2 ? undefined : ask({
+    name: "requests", schema: Requests, effort: "low", usage, signal,
+    instructions: `You turn an auditor's open gaps into one short list of documents and records to request from the company. Group by the document a company would actually hold, so one risk treatment plan is asked for once even when several gaps need it. item: the document's plain name, up to 8 words. detail: one sentence on what it must show to settle every gap listed under it. ids: the gaps it would settle. Every id must appear at least once; repeat an id only when that gap truly needs two different documents. Do not invent requirements beyond the gaps. ${DATA_RULE}`,
+    input: `Organization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\n\nGaps:\n${missing.map((f) => `id ${f.id} | ${f.ref} ${f.title} | ${f.gap} | ${f.recommendation}`).join("\n")}`,
+  }).catch((e) => {
+    // The list still works without grouping, so this alone should not fail an audit.
+    if (!signal.aborted) console.error("[cicero] could not group the evidence requests:", (e as Error).message);
+    return undefined;
+  });
+  const [c, grouped] = await Promise.all([ask({
     name: "conclusion", schema: Closing, effort: "low", usage, signal,
     instructions: `You are the lead auditor writing the conclusion of an audit report. The recommendation is already fixed; explain it, do not change it. summary: 3 to 5 plain sentences for management. strengths: up to 4, only from conforming findings. priorities: up to 6 actions, most important first, each naming its reference. Do not claim that a certificate is granted. ${DATA_RULE}`,
     input: `Organization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nRecommendation: ${outcome.title}. ${outcome.text}\nCounts: ${Object.entries(counts).map(([k, n]) => `${verdicts[k as Verdict].label} ${n}`).join(", ")}\n\nOpen findings:\n${notable.map((f) => `${f.ref} ${f.title} [${f.verdict}] ${f.gap || f.comment}`).join("\n") || "none"}\n\nConforming:\n${findings.filter((f) => f.verdict === "C").map((f) => `${f.ref} ${f.title}: ${f.comment}`).join("\n").slice(0, 20000)}`,
-  });
+  }), grouping]);
   audit.conclusion = c;
+  audit.requests = grouped?.requests.map((r) => ({ item: r.item.trim(), detail: r.detail.trim(), findings: r.ids })).filter((r) => r.item);
   tick();
 }

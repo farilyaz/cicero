@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { State } from "./audits.ts";
-import { verdicts, type Evidence } from "./types.ts";
+import { stillNeeded, verdicts, type Evidence } from "./types.ts";
 
 const cite = (list: Evidence[]) => list.map((e) => `${e.document}, ${e.locator}: “${e.quote}”`).join("\n");
 // A leading apostrophe stops text such as "=HYPERLINK(...)" from running if the sheet is saved as CSV.
@@ -19,6 +19,16 @@ export async function answeredQuestionnaire(s: State, documentId: string): Promi
     ws.getRow(1).font = { bold: true };
     for (const q of rows.filter((x) => x.sheet === sheet)) ws.addRow([q.ref, q.question, q.given, label[q.status], q.answer, cite(q.evidence)].map(safe)).alignment = top;
   }
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/** A list to send to the company, with room for its reply. */
+export async function requestsWorkbook(s: State): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("Evidence requests", { views: [{ state: "frozen", ySplit: 1 }] });
+  ws.columns = ([["No", 6], ["Please send", 40], ["It should show", 70], ["Needed for", 30], ["File name", 30], ["Your comment", 40]] as const).map(([header, width]) => ({ header, width }));
+  ws.getRow(1).font = { bold: true };
+  stillNeeded(s.audit, s.findings).forEach((r, i) => { ws.addRow([i + 1, ...[r.item, r.detail, r.findings.map((f) => f.ref).join(", ")].map(safe)]).alignment = top; });
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
