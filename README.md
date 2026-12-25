@@ -14,6 +14,7 @@ Cicero audits a company from its own documents. Pick a standard, upload policies
 | `OPENAI_API_KEY` | Yes | Pays for the AI calls |
 | `BLOB_READ_WRITE_TOKEN` | Yes | Set by Vercel when the store is connected |
 | `CICERO_MODEL` | No | Defaults to `gpt-6-luna` |
+| `CICERO_MONTHLY_LIMIT` | No | US dollars of AI use per calendar month for the whole site. Defaults to 10 |
 
 ## Run it on a computer
 
@@ -53,6 +54,7 @@ Three rules are enforced in code, not left to the model:
 - **There is no login.** Anyone with the address can see, change and delete every audit and spend the OpenAI credit. Set a spending limit on the OpenAI account.
 - Vercel's free plan allows 2,000 Blob writes a month, and going over locks Blob for 30 days. A file uses 2 and a run about 20, so an audit with 10 files uses roughly 40.
 - PDF reports support Latin characters only.
+- Spending is counted from OpenAI's token reports, and new work stops once the monthly limit is reached. Calls already under way finish, so the total can end slightly above it.
 
 ## Data
 

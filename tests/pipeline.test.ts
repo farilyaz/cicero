@@ -81,7 +81,7 @@ test("a full ISO 27001 run", async () => {
 
   await store.deleteAudit(id);
   assert.equal((await store.listAudits()).length, 0);
-  assert.deepEqual(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name), ["index.json"], "deleting leaves nothing behind");
+  assert.deepEqual(fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => f.name), ["index.json", "spend.json"], "only the list and the spending tally are left after deleting");
 });
 
 test("claims, steering text and paraphrased scope are not trusted", async () => {
@@ -172,6 +172,32 @@ test("follow-up actions survive a new run and never change a verdict", async () 
   assert.deepEqual([ws.getRow(1).getCell(8).value, ws.getRow(row).getCell(8).value, ws.getRow(row).getCell(9).value], ["Owner", "Sam Lee", "2026-01-31"]);
   await store.setAction(id, f.id, { owner: "", due: "", fixed: false });
   assert.equal((await at("A.5.7")).action, undefined);
+});
+
+test("the monthly limit pauses a run, and raising it lets the run continue", async () => {
+  const spend = await import("../lib/spend.ts");
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  await add(id, "p.md", "Multi-factor authentication is mandatory for all staff.");
+  const start = await spend.spent();
+  assert.ok(start > 0, "earlier runs were counted");
+  try {
+    process.env.CICERO_MONTHLY_LIMIT = String(start + 0.0005);
+    await agents.startAudit(id);
+    assert.equal(await agents.runSlice(id), false);
+    const s = await state(id);
+    assert.equal(s.audit.run.status, "failed");
+    assert.match(s.audit.run.error, /spending limit/);
+    assert.ok(Math.abs((await spend.spent()) - start - s.audit.run.usage.cost) < 1e-9, "the tally matches the run");
+    await assert.rejects(agents.startAudit(id), /spending limit/);
+    await assert.rejects(spend.metered(async () => assert.fail("must not reach OpenAI")), /spending limit/);
+    process.env.CICERO_MONTHLY_LIMIT = "lots";
+    assert.equal(spend.monthlyLimit(), 10, "a value that is not a number falls back to the default");
+    await agents.startAudit(id);
+    await agents.runSlice(id);
+    const done = await state(id);
+    assert.equal(done.audit.run.status, "done");
+    assert.ok(Math.abs((await spend.spent()) - start - done.audit.run.usage.cost) < 1e-9, "continuing does not count the first part twice");
+  } finally { process.env.CICERO_MONTHLY_LIMIT = ""; }
 });
 
 test("missing stored text stops the audit instead of weakening it", async () => {

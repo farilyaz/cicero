@@ -4,7 +4,7 @@ import { useState } from "react";
 import { call, useData } from "@/components/client";
 import { ErrorNote } from "@/components/marks";
 
-type S = { hasKey: boolean; hasStorage: boolean; hosted: boolean; model: { id: string; label?: string; input?: number; output?: number } };
+type S = { hasKey: boolean; hasStorage: boolean; hosted: boolean; limit: number; spent: number | null; model: { id: string; label?: string; input?: number; output?: number } };
 
 export default function SettingsPage() {
   const { data, error } = useData<S>("/api/settings");
@@ -23,13 +23,19 @@ export default function SettingsPage() {
     { ok: data.hasStorage, title: "Storage", text: data.hasStorage ? (data.hosted ? "A private Vercel Blob store is connected." : "Saving to the data folder on this computer.") : "Connect a private Blob store to the Vercel project, then redeploy." },
     { ok: true, title: data.model.label ?? data.model.id, text: `${data.model.input ? `$${data.model.input.toFixed(2)} in and $${data.model.output!.toFixed(2)} out per million tokens. ` : ""}To use another model, set CICERO_MODEL.` },
   ];
+  rows.push({
+    ok: data.spent != null && data.spent < data.limit && !!data.model.input, title: "Monthly AI spending",
+    text: !data.model.input ? "The price of this model isn’t known, so spending isn’t counted and the limit can’t work."
+      : data.spent == null ? "The tally can’t be read right now."
+      : `About $${data.spent.toFixed(2)} of $${data.limit} used this month. ${data.spent < data.limit ? "Audits, scans and chat pause at the limit." : "Audits, scans and chat are paused until next month."} To change it, set CICERO_MONTHLY_LIMIT ${where}.`,
+  });
   return (
     <div className="mx-auto max-w-2xl px-5 py-8 md:px-10">
       <h1 className="font-serif text-3xl font-bold">Settings</h1>
       <ul className="mt-6 divide-y divide-line border-y border-line">
         {rows.map((r) => (
           <li key={r.title} className="flex gap-3 py-4">
-            <span role="img" aria-label={r.ok ? "Ready" : "Missing"} className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded text-white ${r.ok ? "bg-met" : "bg-fail"}`}>{r.ok ? <Check className="size-4" strokeWidth={3} /> : <X className="size-4" strokeWidth={3} />}</span>
+            <span role="img" aria-label={r.ok ? "Ready" : "Needs attention"} className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded text-white ${r.ok ? "bg-met" : "bg-fail"}`}>{r.ok ? <Check className="size-4" strokeWidth={3} /> : <X className="size-4" strokeWidth={3} />}</span>
             <div><h2 className="font-semibold">{r.title}</h2><p className="text-sm text-soft">{r.text}</p></div>
           </li>
         ))}

@@ -11,6 +11,7 @@ import {
   type Finding, type StageKey, type Verdict,
   countVerdicts, emptyUsage, outcomeOf, outcomes, profileFields, stageKeys, verdicts,
 } from "./types.ts";
+import { budgetLeft, metered, overLimit, recordSpend } from "./spend.ts";
 
 const CONCURRENCY = Number(process.env.CICERO_CONCURRENCY) || 4;
 /** Below this size every auditor reads everything, and the repeated text is billed at the cached rate. */
@@ -83,7 +84,7 @@ const Answers = z.object({
 const Requests = z.object({ requests: z.array(z.object({ item: z.string(), detail: z.string(), ids: z.array(z.number().int()) })) });
 const Closing = z.object({ summary: z.string(), strengths: z.array(z.string()), priorities: z.array(z.string()) });
 
-type Ctx = { id: string; state: State; signal: AbortSignal; deadline: number; mark: () => void; text: Chunk[] };
+type Ctx = { id: string; state: State; signal: AbortSignal; deadline: number; mark: () => void; text: Chunk[]; /** Total run cost at which the monthly limit is reached. */ stopAt: number };
 class OutOfTime extends Error {}
 class TakenOver extends Error {}
 
@@ -92,6 +93,7 @@ async function pool<T>(ctx: Ctx, items: T[], work: (item: T) => Promise<void>) {
   let failed: unknown;
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, async () => {
     while (queue.length && !failed && Date.now() < ctx.deadline && !ctx.signal.aborted) {
+      if (ctx.state.audit.run.usage.cost >= ctx.stopAt) { failed = overLimit(); break; }
       try { await work(queue.shift()!); } catch (e) { failed ??= e; }
     }
   }));
@@ -110,6 +112,7 @@ export async function kick(origin: string, id: string) {
 /** Marks the audit as running. The caller then starts the first slice. */
 export async function startAudit(id: string, actor = "You", gapsOnly = false) {
   if (!apiKey()) throw new UserError("OPENAI_API_KEY isn’t set. Add it in Vercel, then redeploy.");
+  await budgetLeft();
   const r = await update<State>(store.stateKey(id), null, (s) => {
     const { run } = s.audit;
     if (run.status === "running") throw new UserError("This audit is already running.");
@@ -201,11 +204,12 @@ export async function runSlice(id: string): Promise<boolean> {
   }, Math.min(1000, SAVE_MS));
 
   const { run } = state.audit;
-  const before = progress(state);
+  const before = progress(state), costBefore = run.usage.cost;
   let again = false;
   try {
     if (state.lease.attempts > MAX_IDLE) throw new Error("The audit kept being interrupted. Continue it to try again.");
-    const ctx: Ctx = { id, state, signal, deadline: Date.now() + SLICE_MS, mark: () => { dirty = true; }, text: await store.allText(state) };
+    const stopAt = costBefore + (await budgetLeft());
+    const ctx: Ctx = { id, state, stopAt, signal, deadline: Date.now() + SLICE_MS, mark: () => { dirty = true; }, text: await store.allText(state) };
     await stage(ctx, "read", readDocuments);
     const steering = new Map(state.documents.map((d) => [d.id, d.steering ?? []]));
     ctx.text = ctx.text.map((c) => withhold(c, steering.get(c.document_id) ?? []));
@@ -225,6 +229,7 @@ export async function runSlice(id: string): Promise<boolean> {
   } finally {
     clearInterval(timer);
     await saving.catch(() => {});
+    await recordSpend(run.usage.cost - costBefore, true);
   }
   if (control.signal.aborted) return false;
   // Release the claim, so the next slice can start at once.
@@ -283,9 +288,9 @@ async function readDocuments(ctx: Ctx, begin: (left: number) => () => void) {
 export async function transcribe(name: string, bytes: Buffer, pages: number[]): Promise<Part[]> {
   if (pages.length > 60) throw new UserError("This file has more than 60 scanned pages. Split it, or upload a version with selectable text.");
   const data = bytes.toString("base64"), type = imageTypes[extOf(name)];
-  const read = async (want: number[]) => {
+  const read = (want: number[]) => metered(async (usage) => {
     const r = await ask({
-      name: "transcript", schema: Transcript, effort: "low", usage: { ...emptyUsage },
+      name: "transcript", schema: Transcript, effort: "low", usage,
       instructions: `Transcribe scanned pages exactly as written. Do not summarize or correct them. Mark unreadable words as [illegible]. Keep each table row on one line, with cells separated by " | ". ${DATA_RULE}`,
       input: [{ role: "user", content: [
         type ? { type: "input_image", image_url: `data:${type};base64,${data}`, detail: "high" } : { type: "input_file", filename: "scan.pdf", file_data: `data:application/pdf;base64,${data}` },
@@ -293,7 +298,7 @@ export async function transcribe(name: string, bytes: Buffer, pages: number[]): 
       ] }],
     });
     return r.pages.filter((p) => type || want.includes(p.page)).flatMap((p) => split(p.text, `page ${type ? 1 : p.page}, from scan`));
-  };
+  });
   const groups = batches(pages, 6), out: Part[][] = [];
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, groups.length) }, async (_, w) => { for (let i = w; i < groups.length; i += CONCURRENCY) out[i] = await read(groups[i]); }));
   return out.flat();

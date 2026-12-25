@@ -4,7 +4,8 @@ import * as store from "./audits.ts";
 import { kick, startAudit, stopAudit } from "./agents.ts";
 import { renderChunks, searcher } from "./evidence.ts";
 import { frameworks, getFramework } from "./frameworks/index.ts";
-import { UserError, client, explain, modelId } from "./llm.ts";
+import { addUsage, UserError, client, explain, modelId } from "./llm.ts";
+import { metered } from "./spend.ts";
 import { auditTypes, countVerdicts, outcomeOf, outcomes, profileFields, stillNeeded, verdicts, type Finding, type Verdict } from "./types.ts";
 
 export type AssistantEvent =
@@ -94,39 +95,41 @@ export type Turn = { role: "user" | "assistant"; content: string };
 export async function chat(message: string, past: Turn[], page: string, origin: string, send: Send, signal: AbortSignal) {
   let said = "";
   try {
-    const openai = client();
-    const input: OpenAI.Responses.ResponseInput = past.slice(-16).map((m) => ({ role: m.role, content: m.content }));
-    input.push({ role: "user", content: `${message}\n\n[Today is ${new Date().toISOString().slice(0, 10)}. The user is looking at: ${page}]` });
-    for (let turn = 0; turn < 10; turn++) {
-      const stream = await openai.responses.create({
-        model: modelId(), instructions, input, tools: specs, stream: true, store: false,
-        reasoning: { effort: "low" }, include: ["reasoning.encrypted_content"],
-      }, { signal });
-      let output: OpenAI.Responses.ResponseOutputItem[] = [];
-      for await (const e of stream) {
-        if (e.type === "response.output_text.delta") { said += e.delta; send({ type: "text", text: e.delta }); }
-        else if (e.type === "response.completed" || e.type === "response.incomplete") output = e.response.output;
-        else if (e.type === "response.failed") throw new Error(e.response.error?.message ?? "The model could not answer.");
-        else if (e.type === "error") throw new Error(e.message);
+    await metered(async (usage) => {
+      const openai = client();
+      const input: OpenAI.Responses.ResponseInput = past.slice(-16).map((m) => ({ role: m.role, content: m.content }));
+      input.push({ role: "user", content: `${message}\n\n[Today is ${new Date().toISOString().slice(0, 10)}. The user is looking at: ${page}]` });
+      for (let turn = 0; turn < 10; turn++) {
+        const stream = await openai.responses.create({
+          model: modelId(), instructions, input, tools: specs, stream: true, store: false,
+          reasoning: { effort: "low" }, include: ["reasoning.encrypted_content"],
+        }, { signal });
+        let output: OpenAI.Responses.ResponseOutputItem[] = [];
+        for await (const e of stream) {
+          if (e.type === "response.output_text.delta") { said += e.delta; send({ type: "text", text: e.delta }); }
+          else if (e.type === "response.completed" || e.type === "response.incomplete") { output = e.response.output; addUsage(usage, modelId(), e.response.usage); }
+          else if (e.type === "response.failed") throw new Error(e.response.error?.message ?? "The model could not answer.");
+          else if (e.type === "error") throw new Error(e.message);
+        }
+        const calls = output.filter((o) => o.type === "function_call");
+        if (!calls.length) break;
+        input.push(...(output as OpenAI.Responses.ResponseInputItem[]));
+        for (const call of calls) {
+          let result: unknown;
+          try {
+            const t = tools[call.name as keyof typeof tools] as ReturnType<typeof tool> | undefined;
+            if (!t) throw new UserError("Unknown tool.");
+            const args = t.schema.parse(JSON.parse(call.arguments));
+            result = await t.exec(args, send, origin);
+            const label = t.label(args);
+            if (label) send({ type: "action", label });
+            if (changes.has(call.name)) send({ type: "refresh" });
+          } catch (e) { result = { error: explain(e) }; }
+          input.push({ type: "function_call_output", call_id: call.call_id, output: typeof result === "string" ? result : JSON.stringify(result) });
+        }
+        if (said && !said.endsWith("\n")) { said += "\n\n"; send({ type: "text", text: "\n\n" }); }
       }
-      const calls = output.filter((o) => o.type === "function_call");
-      if (!calls.length) break;
-      input.push(...(output as OpenAI.Responses.ResponseInputItem[]));
-      for (const call of calls) {
-        let result: unknown;
-        try {
-          const t = tools[call.name as keyof typeof tools] as ReturnType<typeof tool> | undefined;
-          if (!t) throw new UserError("Unknown tool.");
-          const args = t.schema.parse(JSON.parse(call.arguments));
-          result = await t.exec(args, send, origin);
-          const label = t.label(args);
-          if (label) send({ type: "action", label });
-          if (changes.has(call.name)) send({ type: "refresh" });
-        } catch (e) { result = { error: explain(e) }; }
-        input.push({ type: "function_call_output", call_id: call.call_id, output: typeof result === "string" ? result : JSON.stringify(result) });
-      }
-      if (said && !said.endsWith("\n")) { said += "\n\n"; send({ type: "text", text: "\n\n" }); }
-    }
+    });
   } catch (e) {
     if (!signal.aborted) send({ type: "error", text: explain(e) });
   }
