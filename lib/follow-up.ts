@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { blank, detail, load, note, stateKey, syncIndex, textKey, textsOf, type State } from "./audits.ts";
+import { newestDate } from "./editions.ts";
 import { UserError } from "./llm.ts";
 import { storageLeft } from "./spend.ts";
 import { remove, writeJson } from "./storage.ts";
@@ -31,7 +32,8 @@ export async function followUp(id: string, actor = "You") {
       const ruledOut = f.verdict === "NA" && (f.source === "you" || f.source === "assistant");
       return { ...structuredClone(blank), id, auditId: next, ref, section, title, question, documentId, action, prior: f.verdict, ...(ruledOut ? { verdict: f.verdict, comment: f.comment, source: f.source, agentVerdict: f.agentVerdict, updatedAt: f.updatedAt } : {}) };
     }),
-    documents: old.documents.map((d) => ({ ...d, auditId: next, pack: d.chars ? pack : undefined })),
+    // Files added before Cicero looked for dates get one now, so that old records stand out.
+    documents: old.documents.map((d) => ({ ...d, auditId: next, pack: d.chars ? pack : undefined, newest: d.newest ?? (d.chars ? newestDate(d.name, texts[filled.indexOf(d)], d.createdAt || at) : undefined) })),
     questions: old.questions.map((q) => ({ ...q, answer: "", status: "", evidence: [] })),
     activity: [], logos: old.logos, seq: old.seq, lease: { owner: "", until: 0, attempts: 0 },
   };

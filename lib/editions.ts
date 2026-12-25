@@ -39,6 +39,39 @@ function datesIn(text: string): string[] {
   return out;
 }
 
+/**
+ * The newest date in a file, to tell when its records stop. Dates after `by`, the day it was added, are plans and not records.
+ * A date that can be read two ways counts as the later one, and a later year standing alone makes the answer unclear, so that no file is called old by mistake.
+ */
+export function newestDate(name: string, parts: { text: string }[], by: string): string {
+  let newest = "", year = 0;
+  const last = new Date(Date.parse(by.slice(0, 10)) + 86_400_000).toISOString().slice(0, 10), full = (y: string) => (y.length === 2 ? `20${y}` : y);
+  const add = (y: string, m: number, d: number) => {
+    if (m < 1 || m > 12 || d < 1 || d > 31 || +y < 1990) return;
+    const date = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    if (date <= last && date > newest) newest = date;
+  };
+  // Only the month is known, so the whole month counts.
+  const month = (y: string, m: number) => { if (m >= 1 && m <= 12) { const end = new Date(Date.UTC(+y, m, 0)).getUTCDate(); add(y, m, `${y}-${String(m).padStart(2, "0")}` === last.slice(0, 7) ? Math.min(end, +last.slice(8)) : end); } };
+  const named = (s: string) => months.indexOf(s.slice(0, 3).toLowerCase()) + 1;
+  const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+  for (const text of [name.replace(/\.\w+$/, "").replace(/_/g, " "), ...parts.map((p) => p.text)]) {
+    for (const m of text.matchAll(/(?<!\d)((?:19|20)\d\d)([-/.]?)(\d\d)\2(\d\d)(?!\d)/g)) add(m[1], +m[3], +m[4]);
+    for (const m of text.matchAll(/(?<![\d-])((?:19|20)\d\d)[-/](\d\d)(?![\d/-])/g)) month(m[1], +m[2]);
+    for (const m of text.matchAll(/(?<![\d./-])(\d{1,2})([/.-])(\d{1,2})\2((?:19|20)?\d\d)(?![\d/-]|\.\d)/g)) {
+      // 1.2.24 is more likely the number of a version.
+      if (m[2] === "." && m[4].length === 2 && m[1].length + m[3].length < 4) continue;
+      add(full(m[4]), +m[3], +m[1]); add(full(m[4]), +m[1], +m[3]);
+    }
+    for (const m of text.matchAll(new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(?:of )?${MONTH}\\.?,?[\\s-]+((?:19|20)?\\d\\d)(?![\\d:])`, "gi"))) add(full(m[3]), named(m[2]), +m[1]);
+    for (const m of text.matchAll(new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:19|20)\\d\\d)\\b`, "gi"))) add(m[3], named(m[1]), +m[2]);
+    for (const m of text.matchAll(new RegExp(`(?<!\\d(?:st|nd|rd|th)?[\\s-]+(?:of )?)\\b${MONTH}(?:\\.?,?[\\s-]+((?:19|20)\\d\\d)|\\.?[-'’](\\d\\d))(?!\\d)`, "gi"))) month(m[2] ?? full(m[3]), named(m[1]));
+    // The year of a standard, as in ISO 27001:2022, is no date of the file's own.
+    for (const m of text.matchAll(/(?<![\d.,:#$€£])(20\d\d)(?!\d|[.,]\d)/g)) if (+m[1] <= +last.slice(0, 4)) year = Math.max(year, +m[1]);
+  }
+  return newest && +newest.slice(0, 4) >= year ? newest : "";
+}
+
 const MARK = /\b(?:version|ver|rev(?:ision)?|issue)[\s.:_-]*\d+(?:\.\d+)*\b|\bv[\s.]?\d+(?:\.\d+)*\b|\((?:\d{1,2}|copy)\)|\b(?:draft|final|approved|signed|superseded|obsolete|archived?|old|new|latest|current|updated|copy|clean|tracked)\b/gi;
 const bare = (s: string) => s.replace(/[_]+/g, " ").replace(/(\d)\.(?=\d)/g, "$1\u0000").replace(/\u0000/g, ".").replace(MARK, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export const stem = (name: string) => bare(name.replace(/\.\w+$/, ""));
@@ -121,3 +154,6 @@ export function standings(files: File[]): Map<string, Standing> {
 
 /** For the auditors, who are told to trust it. The company picks its file names, so none appears here. */
 export const standingNote = (s: Standing) => ({ older: "Older version, not in force", draft: "Draft, not in force", unsure: "One of several versions, and the files do not show which is in force" })[s.kind];
+
+/** Also for the auditors. */
+export const datedNote = (newest: string) => `Nothing in it is dated later than ${newest}, over a year before the audit`;

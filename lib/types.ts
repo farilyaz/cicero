@@ -51,6 +51,8 @@ export type Doc = {
   hash?: string;
   /** The stored file of text it shares with the files that were added with it. */
   pack?: string;
+  /** The newest date in the file, up to the day it was added. Empty when the file does not make it clear. */
+  newest?: string;
   /** What the file says about its own version. Kept on the server. */
   edition?: Edition;
   /** Set when another file is, or may be, the version in force. Worked out when the audit is read. */
@@ -147,6 +149,11 @@ export type Run = {
 };
 export const emptyUsage: Usage = { input: 0, cached: 0, output: 0, cost: 0, calls: 0 };
 export const idleRun: Run = { status: "idle", stages: [], startedAt: "", finishedAt: "", error: "", usage: emptyUsage };
+
+/** The day results are judged against: the audit date, or else the day the run began. */
+export const auditDay = (audit: Pick<Audit, "profile" | "run">) => (/^\d{4}-\d\d-\d\d$/.test(audit.profile.auditDate) ? audit.profile.auditDate : audit.run.startedAt.slice(0, 10) || today());
+/** Whether nothing in the file is dated within the year before the audit. A policy may still be in force; a record proves little about now. */
+export const isDated = (d: Pick<Doc, "kind" | "newest">, day: string) => d.kind === "evidence" && !!d.newest && Date.parse(day) - Date.parse(d.newest) > 366 * 86_400_000;
 
 const unmet: Verdict[] = ["NC_MAJOR", "NC_MINOR", "NE"];
 /** How the results moved since the check before. A gap that was ruled out was not closed, so it is counted by itself. */

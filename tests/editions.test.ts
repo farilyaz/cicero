@@ -72,3 +72,32 @@ test("a policy named after its year is a version when years and numbers agree", 
   assert.deepEqual(told(p(2024, "1.0"), p(2025, "2.0")), { "Access policy 2024.docx": "older: Access policy 2025.docx" });
   assert.deepEqual(told(p(2024, "2.0"), p(2025, "1.0")), {});
 });
+
+test("the newest date in a file is found in every usual form, and doubt never makes a file look old", async () => {
+  const { newestDate } = await import("../lib/editions.ts"), { isDated } = await import("../lib/types.ts");
+  const by = "2026-12-20T09:00:00.000Z", of = (text: string, name = "file.txt") => newestDate(name, [{ text }], by);
+  for (const [text, want] of [
+    ["Reviewed 2025-03-04 and 2024-01-01", "2025-03-04"], ["at 2025-03-04T10:20:00Z", "2025-03-04"], ["4 March 2025", "2025-03-04"], ["4th of March, 2025", "2025-03-04"], ["March 4, 2025", "2025-03-04"],
+    ["Mar 4th 2025", "2025-03-04"], ["04-Mar-25", "2025-03-04"], ["25/03/2025", "2025-03-25"], ["25.03.25", "2025-03-25"], ["03/25/2025", "2025-03-25"], ["2025/03/04", "2025-03-04"],
+    // Either 4 March or 3 April: the later one is taken.
+    ["04/03/2025", "2025-04-03"], ["March 2025", "2025-03-31"], ["Sept. 2025", "2025-09-30"], ["Mar-25", "2025-03-31"], ["2025-03", "2025-03-31"], ["February 2024", "2024-02-29"],
+    // A plan is not a record.
+    ["Tested 4 March 2025. Next test 4 March 2027.", "2025-03-04"], ["December 2026", "2026-12-21"],
+    ["ISO/IEC 27001:2022, tested 4 March 2021", "2021-03-04"], ["Tested 4 March 2021. Total $2025, 1,2026 and 12.2026", "2021-03-04"],
+    ["Tested 4 March 2021. Results for 2025", ""], ["Q1 2026 review, last one 4 March 2025", ""], ["No dates here", ""], ["", ""], ["you may 2025 times", "2025-05-31"], ["version 1.2.24", ""],
+    ["call 020 7946 0958, ref 20251345", ""],
+  ] as const) assert.equal(of(text), want, text);
+  assert.equal(of("nothing", "access_review_20250304.csv"), "2025-03-04");
+  assert.equal(of("4 March 2023", "access review 2026.csv"), "", "the name says that it is newer");
+  const f = (newest: string, kind: "evidence" | "questionnaire" = "evidence") => isDated({ kind, newest }, "2026-12-20");
+  assert.deepEqual([f("2025-12-19"), f("2025-12-18"), f(""), f("2025-12-31"), f("2020-01-01", "questionnaire")], [false, true, false, false, false]);
+  // Written in any form, among other text, a recent date is never missed.
+  const names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], pad = (n: number) => String(n).padStart(2, "0");
+  let x = 7; const r = (n: number) => (x = (x * 48271) % 2147483647) % n;
+  for (let i = 0; i < 3000; i++) {
+    const m = r(12) + 1, d = r(28) + 1, y = 2026 - (m === 12 && d > 20 ? 1 : 0), iso = `${y}-${pad(m)}-${pad(d)}`, M = names[m - 1];
+    const form = [iso, `${pad(d)}/${pad(m)}/${y}`, `${pad(m)}/${pad(d)}/${y}`, `${d}.${m}.${y}`, `${d} ${M} ${y}`, `${M} ${d}, ${y}`, `${pad(d)}-${M.slice(0, 3)}-${String(y).slice(2)}`, `${d} ${M.slice(0, 3)}. ${y}`, `${y}${pad(m)}${pad(d)}`, `${iso} 14:30`, `(${iso})`, `${iso}|ok`][r(12)];
+    const got = of(`Log. Started 1 February 2019. ${form} done. Row ${r(9999)}`);
+    assert.ok(got === "" || got >= iso, `${form} read as ${got}`);
+  }
+});

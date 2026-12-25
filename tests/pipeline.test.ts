@@ -516,7 +516,7 @@ test("auditors are told which version of a policy is in force", async () => {
   const s = await state(id);
   assert.equal(s.audit.run.error, "");
   const told = (mock.state.bodies.slice(from) as { shared: string; text?: { format: { name: string } } }[]).find((x) => x.text?.format.name === "judgement")!.shared;
-  assert.match(told, /file="Access Policy v1\.md"[^>]* note="Older version, not in force"/);
+  assert.match(told, /file="Access Policy v1\.md"[^>]* note="Older version, not in force[".]/);
   assert.doesNotMatch(told, /file="Access Policy v2\.md"[^>]* note=/);
   assert.equal(s.audit.profile.employees, "", "a replaced document does not fill in company details");
   await store.removeDocument(id, s.documents[1].id);
@@ -596,4 +596,21 @@ test("a follow-up starts from a finished audit and leaves it untouched", async (
   await store.deleteAudit(next.id);
   s = await state(id);
   assert.equal((await store.textsOf(id, s.documents.filter((d) => d.chars))).filter((t) => t.length).length, s.documents.filter((d) => d.chars).length, "deleting the follow-up leaves the earlier files");
+});
+
+test("auditors and people are told which files hold nothing recent", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Larkfield Analytics Ltd", profile: { auditDate: "2026-12-20" } });
+  await add(id, "old-review.csv", "Date,System\n2024-02-20,Production AWS\n2024-08-28,Production AWS\n");
+  await add(id, "new-review.csv", "Date,System\n2026-02-20,Billing\n2026-08-28,Billing\n");
+  const early = await add(id, "early.md", "Restore test done on 3 May 2024.");
+  // As a file added before Cicero looked for dates.
+  await storage.update<Awaited<ReturnType<typeof state>>>(store.stateKey(id), null, (s) => { delete s.documents.find((d) => d.id === early.id)!.newest; });
+  mock.state.bodies.length = 0;
+  await agents.startAudit(id); await agents.runSlice(id);
+  const s = await state(id);
+  assert.deepEqual(s.documents.map((d) => d.newest), ["2024-08-28", "2026-08-28", "2024-05-03"]);
+  const seen = JSON.stringify(mock.state.bodies);
+  assert.match(seen, /old-review\.csv[^>]*note=[^>]*Nothing in it is dated later than 2024-08-28, over a year before the audit/);
+  assert.match(seen, /early\.md[^>]*note=[^>]*Nothing in it is dated later than 2024-05-03/);
+  assert.doesNotMatch(seen, /new-review\.csv[^>]{0,200}note=/);
 });

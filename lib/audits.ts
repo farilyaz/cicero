@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import type { Chunk } from "./evidence.ts";
-import { editionOf, standings } from "./editions.ts";
+import { editionOf, newestDate, standings } from "./editions.ts";
 import { getFramework, type Requirement } from "./frameworks/index.ts";
 import { UserError } from "./llm.ts";
 import { parseFile, type Part } from "./parse-files.ts";
@@ -211,13 +211,15 @@ async function readUpload(id: string, { name, bytes }: Upload, hash: string, kin
   const missed = parsed.scanned.filter((n) => !scans.some((p) => pageOf(p) === n));
   const docId = crypto.randomBytes(6).toString("hex");
   const chars = parts.reduce((n, p) => n + p.text.length, 0);
+  const added = now();
   const doc: Doc = {
+    newest: chars ? newestDate(safe, parts, added) : undefined,
     id: docId, auditId: id, no: 0, name: safe, hash, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
     error: chars || parsed.questions.length ? [
       parsed.note ?? "",
       missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "",
       unsure.length ? `A table on ${place} ${unsure.slice(0, 12).join(", ")}${unsure.length > 12 ? " and others" : ""} was read as plain text, because its rows could not be told apart for certain. To have every row checked, upload it as an Excel file.` : "",
-    ].filter(Boolean).join(" ") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
+    ].filter(Boolean).join(" ") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: added, questions: parsed.questions.length,
     edition: parsed.kind === "evidence" && parts.length && !/\.(eml|msg)$/i.test(safe) ? editionOf(parts) : undefined,
   };
   // Each part is numbered within its file.

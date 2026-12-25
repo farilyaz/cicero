@@ -1,7 +1,7 @@
 "use client";
 import { Download, FileText, Sheet, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { stillNeeded, type AuditDetail } from "@/lib/types";
+import { auditDay, isDated, stillNeeded, type AuditDetail } from "@/lib/types";
 import { accepted, fromDrop, fromFiles, unpack } from "@/lib/unpack";
 import { call, refreshAll } from "./client";
 import { Gather } from "./gather";
@@ -33,6 +33,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
   const [errors, setErrors] = useState<string[]>([]);
   const [over, setOver] = useState(false);
   const locked = audit.run.status === "running", busy = opening || !!queue.length;
+  const day = auditDay(audit);
   const needed = audit.run.status === "done" ? stillNeeded(audit, data.findings) : [];
 
   async function upload(found: ReturnType<typeof fromDrop>, kind = "auto") {
@@ -93,6 +94,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
                 <p className="text-sm text-soft">{[d.docType || (d.kind === "questionnaire" ? "Question sheet" : ""), d.questions ? `${d.questions} questions` : "", size(d.size)].filter(Boolean).join(", ")}</p>
                 {d.summary ? <p className="mt-1 max-w-prose text-sm">{d.summary}</p> : null}
                 {d.standing ? <p className="mt-1 max-w-prose text-sm text-warn">{d.standing.kind === "unsure" ? `This looks like another version of ${d.standing.of}, but neither file shows which is in force. Remove the one that no longer applies.` : d.standing.kind === "draft" ? `A draft. Cicero treats ${d.standing.of} as the version in force.` : `An older version. Cicero treats ${d.standing.of} as the version in force.`}</p> : null}
+                {isDated(d, day) ? <p className="mt-1 max-w-prose text-sm text-warn">The newest date found in this file is {new Date(`${d.newest}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}, more than a year before the audit. A policy may still be in force, but for records of regular work, add newer ones.</p> : null}
                 {d.steering?.length ? <p className="mt-1 max-w-prose text-sm text-fail">This file tries to tell the auditor what to conclude. Cicero left that part out: “{d.steering.join("” “")}”</p> : null}
                 {d.error ? <p className={`mt-1 text-sm ${d.status === "failed" ? "text-fail" : "text-warn"}`}>{d.error}</p> : null}
               </div>

@@ -52,7 +52,7 @@ const Copy = z.object({
     })).max(5000),
     documents: z.array(z.object({
       id: docId, no: num, name: text(300), kind: z.enum(["evidence", "questionnaire"]), size: num, status: z.enum(["ready", "failed"]), error: text(2000),
-      pages: num, chars: num, docType: text(200), summary: text(), createdAt: at, questions: num, steering: z.array(text()).max(50).optional(), hash: text(64).optional(),
+      pages: num, chars: num, docType: text(200), summary: text(), createdAt: at, questions: num, steering: z.array(text()).max(50).optional(), hash: text(64).optional(), newest: day.optional(),
       edition: z.object({ title: text(200), version: text(40), date: text(10), draft: z.boolean(), parties: z.array(text(200)).max(6).optional(), sample: z.array(z.number().int().min(0).max(0xffffffff)).max(64) }).optional(),
     })).max(1000),
     questions: z.array(z.object({

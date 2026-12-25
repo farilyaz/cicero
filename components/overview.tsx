@@ -1,6 +1,6 @@
 "use client";
 import { Check, Loader } from "lucide-react";
-import { failures, isOpen, isOverdue, needsAction, outcomeOf, outcomes, progress, progressNames, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
+import { auditDay, failures, isDated, isOpen, isOverdue, needsAction, outcomeOf, outcomes, progress, progressNames, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
 import { Gather } from "./gather";
 import { Chip, ErrorNote, Mark, ResultBar } from "./marks";
 import { verdicts } from "@/lib/types";
@@ -16,6 +16,7 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
   const rank = { NC_MAJOR: 0, NC_MINOR: 1, NE: 1, PENDING: 1, O: 2, C: 3, NA: 3 };
   const changed = run.status === "done" ? findings.filter((f) => f.prior && f.prior !== "PENDING" && f.prior !== f.verdict).sort((a, b) => rank[a.verdict] - rank[b.verdict]) : [];
   const moved = progress(findings);
+  const dated = documents.filter((d) => isDated(d, auditDay(audit))).length;
   const problems = failures(findings);
   const sections = [...new Set(findings.map((f) => f.section))];
 
@@ -24,7 +25,7 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
     <div className="max-w-xl">
       <h2 className="text-xl font-semibold">{run.previous ? "Bring the files up to date" : documents.length ? "Ready to run" : "Start with the documents"}</h2>
       <p className="mt-2 text-soft">{run.previous
-        ? `This follow-up starts with ${documents.length === 1 ? "the file" : `the ${documents.length} files`} from the last audit. Remove any that are out of date and add this period’s records, or old evidence will be accepted again. Then run the audit to see what has changed.`
+        ? `This follow-up starts with ${documents.length === 1 ? "the file" : `the ${documents.length} files`} from the last audit. Remove any that are out of date and add this period’s records, or old evidence may be accepted again.${dated ? ` ${dated === 1 ? "One holds" : `${dated} hold`} nothing dated within the last year.` : ""} Then run the audit to see what has changed.`
         : documents.length
         ? `${documents.length} ${documents.length === 1 ? "file is" : "files are"} uploaded. Add anything else that shows how the company works, then run the audit.`
         : audit.framework === "custom" ? "Upload an Excel sheet of questions, which become the requirements, along with the company’s policies and records."
