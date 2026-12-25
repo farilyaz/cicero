@@ -113,8 +113,8 @@ const same = (a: string[], b: string[]) => a.join("|").toLowerCase().replace(/\s
 const flat = (t: string) => t.replace(/\s+/g, " ").trim();
 
 /** Page text with its tables written out one row per line, and the tables themselves. A table may run over several pages. */
-export function readTables(pages: Item[][], plain: string[]): { text: string[]; tables: PageTable[] } {
-  const done: Open[] = [], text = [...plain];
+export function readTables(pages: Item[][], plain: string[]): { text: string[]; tables: PageTable[]; /** Pages where a table starts that could not be read with certainty. */ unsure: number[] } {
+  const done: Open[] = [], text = [...plain], torn: number[] = [];
   let open: Open | null = null;
 
   const body = bodies(pages.map(linesOf));
@@ -154,6 +154,7 @@ export function readTables(pages: Item[][], plain: string[]): { text: string[]; 
       if (got && !got.clear && names.every((n) => n.length <= 60)) {
         // Remembered, so that its next page is not taken for a whole table of its own.
         open = { head: names, columns: got.columns, rows: [], from: page, to: page, ended: got.next >= lines.length, padded: got.padded, unsure: true };
+        if (fits) torn.push(page + 1);
         at = got.next; continue;
       }
       if (!got || !fits) { at++; continue; }
@@ -175,7 +176,7 @@ export function readTables(pages: Item[][], plain: string[]): { text: string[]; 
   });
 
   return {
-    text,
+    text, unsure: [...new Set([...torn, ...done.filter((t) => t.unsure).map((t) => t.from + 1)])].sort((a, b) => a - b),
     tables: done.filter((t) => !t.unsure).flatMap((t) => { const table = findTable([{ n: 1, cells: t.head }, ...t.rows]); return table ? [{ table, from: t.from + 1, to: t.to + 1 }] : []; }),
   };
 }

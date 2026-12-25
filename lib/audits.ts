@@ -192,7 +192,10 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
   const chars = parts.reduce((n, p) => n + p.text.length, 0);
   const doc: Doc = {
     id: docId, auditId: id, no: 0, name: safe, hash, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
-    error: chars || parsed.questions.length ? (missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
+    error: chars || parsed.questions.length ? [
+      missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "",
+      parsed.unsure?.length ? `A table on page ${parsed.unsure.slice(0, 12).join(", ")}${parsed.unsure.length > 12 ? " and others" : ""} was read as plain text, because its rows could not be told apart for certain. To have every row checked, upload the Excel or Word original.` : "",
+    ].filter(Boolean).join(" ") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
   };
   // Each part is numbered within its file.
   if (parts.length > COMPARISONS) throw new UserError("This file holds more text than Cicero can read. Split it into smaller files.");

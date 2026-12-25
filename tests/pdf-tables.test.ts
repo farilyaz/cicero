@@ -34,6 +34,7 @@ test("a table that cannot be read with certainty is not counted, on any of its p
   const torn = [HEAD, ...rows(1, 3), ["", "", "", "See note"], ...rows(5, 7)];
   const r = read([page(torn), page([HEAD, ...rows(8, 14)])]);
   assert.equal(r.tables.length, 0);
+  assert.deepEqual(r.unsure, [1]);
   assert.match(r.text[0], /See note/); assert.match(r.text[1], /Firm 14/);
 });
 
@@ -41,7 +42,7 @@ test("ordinary text and newspaper columns are left exactly as they were", () => 
   const prose = Array.from({ length: 20 }, (_, i) => line(700 - i * 12, ["Access is given to people who need it for work and is reviewed."])).flat();
   const news = Array.from({ length: 20 }, (_, i) => line(700 - i * 12, ["Every owner reviews access", "Each manager checks access", "All staff report incidents"], [50, 210, 370])).flat();
   const r = read([prose, news]);
-  assert.equal(r.tables.length, 0);
+  assert.deepEqual([r.tables.length, r.unsure.length], [0, 0]);
   assert.equal(r.text[0], prose.map((i) => i.str + "\n").join(""));
   assert.equal(r.text[1], news.map((i) => i.str + (i.eol ? "\n" : "")).join(""));
 });
