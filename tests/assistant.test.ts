@@ -87,3 +87,12 @@ test("every tool is described in the form the model accepts", async () => {
   };
   for (const t of tools) { assert.equal(t.strict, true); check(t.parameters as Record<string, unknown>, t.name); }
 });
+test("a scan in a group is sent back to be read by itself, and the rest is kept", async () => {
+  const other = (await store.createAudit({ framework: "iso27001", company: "Scans" })).id, png = { name: "scan.png", bytes: Buffer.from("x") };
+  let asked = 0;
+  const read = async () => { asked++; return { parts: [{ locator: "page 1", text: "Read from a scan." }], unsure: [] }; };
+  const r = await store.addDocuments(other, [{ name: "a.txt", bytes: Buffer.from("Some words here.") }, png], "auto", read);
+  assert.deepEqual([r[0].doc?.name, r[0].alone, r[1].doc, r[1].alone, r[1].error, asked], ["a.txt", undefined, undefined, true, undefined, 0]);
+  assert.equal((await store.addDocuments(other, [png], "auto", read))[0].doc?.status, "ready");
+  assert.deepEqual([(await store.load(other)).data.documents.length, asked], [2, 1]);
+});

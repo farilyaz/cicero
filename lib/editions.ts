@@ -5,7 +5,7 @@
  */
 import { COUNTED } from "./tables.ts";
 
-export type Edition = { /** What the document calls itself. */ title: string; version: string; /** The latest date of approval or issue that it states. */ date: string; draft: boolean; /** A small sample of its wording. */ sample: number[] };
+export type Edition = { /** What the document calls itself. */ title: string; version: string; /** The latest date of approval or issue that it states. */ date: string; draft: boolean; /** Companies named at the start. */ parties?: string[]; /** A small sample of its wording. */ sample: number[] };
 export type Standing = { kind: "older" | "draft" | "unsure"; /** The version in force, or the likely twin when it is not clear. */ of: string };
 type File = { id: string; name: string; kind: string; edition?: Edition };
 
@@ -41,7 +41,7 @@ function datesIn(text: string): string[] {
 
 const MARK = /\b(?:version|ver|rev(?:ision)?|issue)[\s.:_-]*\d+(?:\.\d+)*\b|\bv[\s.]?\d+(?:\.\d+)*\b|\((?:\d{1,2}|copy)\)|\b(?:draft|final|approved|signed|superseded|obsolete|archived?|old|new|latest|current|updated|copy|clean|tracked)\b/gi;
 const bare = (s: string) => s.replace(/[_]+/g, " ").replace(/(\d)\.(?=\d)/g, "$1\u0000").replace(/\u0000/g, ".").replace(MARK, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const stem = (name: string) => bare(name.replace(/\.\w+$/, ""));
+export const stem = (name: string) => bare(name.replace(/\.\w+$/, ""));
 const numberIn = (s: string) => /\b(?:version|ver|rev(?:ision)?|issue)(?: (?:no|number))?[\s.:|_-]*(\d{1,3}(?:\.\d+)*)\b|\bv[\s.]?(\d{1,3}(?:\.\d+)*)\b/i.exec(s.replace(/_/g, " "))?.slice(1).find(Boolean) ?? "";
 
 export function editionOf(parts: { locator: string; text: string; head?: unknown; cells?: unknown }[]): Edition {
@@ -51,8 +51,9 @@ export function editionOf(parts: { locator: string; text: string; head?: unknown
   const title = start.split("\n").map((l) => l.replace(/^[#\s\d.•]+/, "").trim()).find((l) => /\p{L}{3}/u.test(l) && !l.includes(" | ")) ?? "";
   // The next review lies ahead, and says nothing about the age of this version.
   const stated = top.split(/\n|(?<=[.;|]) /).filter((l) => /approv|effective|issued|issue date|revis|updated|publish|version|\bdate\b|dated/i.test(l) && !/next|expir|due/i.test(l)).flatMap(datesIn).sort();
+  const parties = [...new Set([...start.matchAll(/((?:[\p{Lu}\d][\p{L}\p{N}&'’-]*[ ,]+){1,4})(?:Ltd|Limited|Inc|LLC|LLP|PLC|GmbH|AG|BV|B\.V|SAS|SARL|Pty|Corp|Corporation)\b/gu)].map((m) => bare(m[1])).filter(Boolean))].slice(0, 6);
   return {
-    title: title.length <= 120 ? title : "", version: numberIn(top), date: stated.at(-1) ?? "",
+    parties, title: title.length <= 120 ? title : "", version: numberIn(top), date: stated.at(-1) ?? "",
     draft: /^\W*draft\b|\bstatus\W{1,4}draft\b|\bdraft\W{1,3}(?:not|for|version|v\d)|\b(?:version|v)\W?[\d.]+\W{1,3}draft\b/im.test(top), sample: sampleOf(body.map((p) => p.text).join("\n")),
   };
 }
@@ -73,9 +74,25 @@ function order(a: File, b: File): number | null {
 const isDraft = (f: File) => f.edition!.draft || /(?:^|[^a-z])draft(?:[^a-z]|$)/i.test(f.name);
 const retired = (f: File) => /(?:^|[^a-z])(?:superseded|obsolete|archived?|old)(?:[^a-z]|$)/i.test(f.name.replace(/\.\w+$/, ""));
 
+/** Titles are often shared: every supplier signs the same agreement, and every office has its own policy. */
+const STANDING = /\b(?:policy|policies|procedure|standard|manual|handbook|guidelines?)\b/i;
+/** Whether one file's name holds a word of its own, such as a supplier, a place or a quarter, that sets its subject apart. */
+function apart(a: File, b: File): boolean {
+  const x = stem(a.name).split(" "), y = stem(b.name).split(" "), title = bare(a.edition!.title).split(" "), initials = title.map((w) => w[0]).join("");
+  const year = (w: string) => /^(?:19|20)\d\d$/.test(w), own = [...x.filter((w) => !y.includes(w)), ...y.filter((w) => !x.includes(w))].filter(Boolean);
+  if (own.some((w) => !title.includes(w) && !(w.length > 1 && w === initials) && !/^(?:document|doc|file|scan)$/.test(w) && !(year(w) && STANDING.test(a.edition!.title)))) return true;
+  // A policy named after its year is a version, as long as the years and the version numbers tell the same story.
+  const [p, q] = [x.find(year), y.find(year)], o = order(a, b);
+  return !!p && !!q && p !== q && o !== null && p < q !== o < 0;
+}
+/** Whether each names a company that the other does not, as two contracts from one template do. */
+const same = (p: string, q: string) => p.endsWith(q) || q.endsWith(p);
+const otherParties = (a: string[] = [], b: string[] = []) => a.some((p) => !b.some((q) => same(p, q))) && b.some((q) => !a.some((p) => same(p, q)));
+
 function related(a: File, b: File): boolean {
   const x = a.edition!, y = b.edition!, sameName = stem(a.name) === stem(b.name) && stem(a.name).length >= 3, sameTitle = bare(x.title) === bare(y.title) && bare(x.title).length >= 6;
-  if ((!sameName && !sameTitle) || likeness(x.sample, y.sample) < 0.3) return false;
+  if (otherParties(x.parties, y.parties) || (!sameName && (!sameTitle || apart(a, b)))) return false;
+  if (likeness(x.sample, y.sample) < 0.3) return false;
   const numbers = (x.version && y.version && x.version !== y.version) || (numberIn(a.name) && numberIn(b.name) && numberIn(a.name) !== numberIn(b.name));
   // Forms filled in many times share a title and most words. Only a mark in one of the names, or two version numbers, sets versions apart.
   return !!numbers || (sameName && a.name.toLowerCase() !== b.name.toLowerCase()) || isDraft(a) !== isDraft(b) || (sameName && retired(a) !== retired(b));

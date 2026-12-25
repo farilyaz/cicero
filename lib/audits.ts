@@ -196,7 +196,8 @@ export async function setActions(id: string, findingIds: number[], o: { owner?: 
 type Transcribe = (name: string, bytes: Buffer, pages: number[]) => Promise<{ parts: Part[]; unsure: number[] }>;
 type Upload = { name: string; bytes: Buffer };
 type Read = { doc: Doc; parts: Part[]; questions: ParsedQuestion[] };
-export type Added = { name: string; doc?: Doc; error?: string };
+export type Added = { name: string; doc?: Doc; error?: string; /** Has scanned pages, so it must be sent again by itself. */ alone?: boolean };
+class Alone extends Error {}
 
 async function readUpload(id: string, { name, bytes }: Upload, hash: string, kind: "auto" | "evidence" | "questionnaire", transcribe: Transcribe): Promise<Read> {
   const safe = path.basename(name).slice(0, 200) || "file";
@@ -236,9 +237,12 @@ export async function addDocuments(id: string, files: Upload[], kind: "auto" | "
     if (twin) out[i].error = `This is the same file as ${twin}, which is already here.`; else hashes.set(hash, f.name);
     return { f, i, hash };
   }).filter(({ i }) => !out[i].error);
+  // AI reads scans slowly. Several in one request could run out of time, and then every file in it would be lost.
+  const reader: Transcribe = files.length > 1 ? async () => { throw new Alone(); } : transcribe;
   await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
     for (let t; (t = todo.shift()); ) {
-      try { read[t.i] = await readUpload(id, t.f, t.hash, kind, transcribe); } catch (e) {
+      try { read[t.i] = await readUpload(id, t.f, t.hash, kind, reader); } catch (e) {
+        if (e instanceof Alone) { out[t.i].alone = true; continue; }
         if (!(e instanceof UserError)) console.error("[cicero] could not read a file:", e instanceof Error ? e.message : e);
         out[t.i].error = e instanceof Error ? e.message : "This file could not be read.";
       }

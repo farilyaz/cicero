@@ -1,5 +1,7 @@
 /** Turns what a person drops on the page, such as a folder or a ZIP file, into single files. Runs in the browser. */
 
+import { stem } from "./editions.ts";
+
 export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "tsv", "txt", "md", "pptx", "eml", "html", "htm", "png", "jpg", "jpeg", "webp"];
 /** Types with a message of their own, which says what to save the file as. */
 const explained = ["doc", "xls", "ppt", "msg"];
@@ -47,12 +49,13 @@ export async function unpack(found: Found[]): Promise<Unpacked> {
   if (readable.length > MOST) return { files: [], problems: [...problems, `That is ${readable.length} files. Upload at most ${MOST} at a time.`] };
   if (readable.reduce((n, f) => n + f.size, 0) > TOTAL) return { files: [], problems: [...problems, "Those files are larger than 500 MB together. Upload them in smaller groups."] };
   if (!readable.length && !problems.length) problems.push("No files were found in there.");
-  const seen = new Map<string, number>();
-  for (const f of readable) seen.set(base(f.path).toLowerCase(), (seen.get(base(f.path).toLowerCase()) ?? 0) + 1);
+  // "Agreement v1" and "Agreement v2" in two folders may be with two suppliers, so a version number does not make a name its own.
+  const key = (path: string) => stem(base(path)) || base(path).toLowerCase(), folderOf = (path: string) => path.split("/").slice(0, -1).join("/"), seen = new Map<string, Set<string>>();
+  for (const f of readable) seen.set(key(f.path), (seen.get(key(f.path)) ?? new Set()).add(folderOf(f.path)));
   for (const f of readable) {
     if (f.size > LARGEST) { problems.push(`${base(f.path)}: Files must be smaller than 30 MB.`); continue; }
     // Two folders can each hold a "Report.pdf". The folder's name tells them apart.
-    const folder = f.path.split("/").slice(-2, -1)[0], name = seen.get(base(f.path).toLowerCase())! > 1 && folder ? `${folder} - ${base(f.path)}` : base(f.path);
+    const folder = f.path.split("/").slice(-2, -1)[0], name = seen.get(key(f.path))!.size > 1 && folder ? `${folder} - ${base(f.path)}` : base(f.path);
     try { files.push(new File([await f.read()], name)); } catch { problems.push(`${base(f.path)}: This file could not be unpacked.`); }
   }
   return { files, problems };

@@ -40,7 +40,8 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
     const { files, problems } = await found.then(unpack).catch(() => ({ files: [], problems: ["Those files could not be opened. Try again."] }));
     setOpening(false); setErrors(problems); setQueue(files.map((f) => f.name));
     const url = `/api/audits/${audit.id}`, say = (name: string, e: unknown) => setErrors((x) => [...x, `${name}: ${e instanceof Error ? e.message : e}`]);
-    for (const group of grouped(files)) {
+    const groups = grouped(files);
+    for (const group of groups) {
       const [f] = group;
       try {
         if (f.size > LIMIT) throw new Error("Files must be smaller than 30 MB.");
@@ -55,7 +56,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
           for (const g of group) form.append("file", g);
           form.set("kind", kind);
           const done = await call<Added[]>(`${url}/documents`, "POST", form);
-          if (group.length > 1) for (const d of done) if (d.error) say(d.name, d.error);
+          if (group.length > 1) done.forEach((d, i) => { if (d.alone) { groups.push([group[i]]); setQueue((q) => [...q, d.name]); } else if (d.error) say(d.name, d.error); });
         }
       } catch (e) { if (group.length === 1) say(f.name, e); else say(`${group.length} files, from ${f.name} to ${group.at(-1)!.name}`, e); }
       setSent(null); setQueue((q) => q.slice(group.length));

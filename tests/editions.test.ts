@@ -54,3 +54,21 @@ test("registers are told apart by the file, not by their rows", async () => {
   const a = await csv("Asset register v1.csv", list("Name,Site,Status,Team", "Laptop", "2026-02-04")), b = await csv("Asset register v2.csv", [...list("Name,Site,Status,Team", "Laptop", "2026-02-04"), "Laptop 99,York office,Approved,Ops team"]);
   assert.deepEqual(told(a, b), { "Asset register v1.csv": "older: Asset register v2.csv" });
 });
+test("documents from one template are not versions of each other", () => {
+  const doc = (name: string, title: string, head: string) => file(name, `${title}\n${head}\n\n${body}`);
+  const pairs = [
+    [doc("Agreement Acme v2.docx", "Supplier Agreement", "Version 2.0"), doc("Agreement Beta v1.docx", "Supplier Agreement", "Version 1.0")],
+    [doc("Access policy London v1.docx", "Access Policy", "Version 1.0"), doc("Access policy Leeds v3.docx", "Access Policy", "Version 3.0")],
+    [doc("Access policy v1.docx", "Access Policy", "Version 1.0"), doc("Access policy Leeds v3.docx", "Access Policy", "Version 3.0")],
+    [doc("Access review Q1 v1.1.docx", "Access Review", "Version 1.1"), doc("Access review Q2 v1.0.docx", "Access Review", "Version 1.0")],
+    [doc("Pen test 2024 v1.docx", "Penetration Test Report", "Version 1.0"), doc("Pen test 2025 v2.docx", "Penetration Test Report", "Version 2.0")],
+    [doc("Contract Acme.docx", "Supplier Contract", "Signed"), doc("Contract Beta DRAFT.docx", "Supplier Contract", "Draft")],
+    [doc("Agreement v1.docx", "Supplier Agreement", "between Acme Ltd and Tidewell Ltd\nVersion 1.0"), doc("Agreement v2.docx", "Supplier Agreement", "between Beta GmbH and Tidewell Ltd\nVersion 2.0")],
+  ];
+  for (const [a, b] of pairs) { assert.deepEqual(told(a, b), {}, `${a.name} and ${b.name}`); assert.deepEqual(told(b, a), {}, `${b.name} and ${a.name}`); }
+});
+test("a policy named after its year is a version when years and numbers agree", () => {
+  const p = (y: number, v: string) => file(`Access policy ${y}.docx`, policy(`Version ${v}`));
+  assert.deepEqual(told(p(2024, "1.0"), p(2025, "2.0")), { "Access policy 2024.docx": "older: Access policy 2025.docx" });
+  assert.deepEqual(told(p(2024, "2.0"), p(2025, "1.0")), {});
+});

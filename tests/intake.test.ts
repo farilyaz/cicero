@@ -53,3 +53,7 @@ test("a page in an older character set, and a file with tabs", async () => {
   assert.equal((await parseFile("a.htm", page, "auto")).parts[0].text, "Paweł");
   assert.match(await all("a.tsv", "Name\tRole\tSite\nAnn\tEngineer\tLeeds, UK\nBo\tAnalyst\tYork\n"), /Ann \| Engineer \| Leeds, UK/);
 });
+test("versions of one name in two folders keep their folder's name", async () => {
+  const { files } = await unpack(await drop("in.zip", await zip({ "Acme/Agreement v1.txt": "a", "Beta/Agreement v2.txt": "b", "Policies/Access v1.txt": "c", "Policies/Access v2.txt": "d" })));
+  assert.deepEqual(files.map((f) => f.name).sort(), ["Access v1.txt", "Access v2.txt", "Acme - Agreement v1.txt", "Beta - Agreement v2.txt"]);
+});
