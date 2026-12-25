@@ -20,6 +20,8 @@ export function Workspace({ id }: { id: string }) {
   const { data, error, reload } = useData<AuditDetail>(`/api/audits/${id}`, (d) => d.audit.run.status === "running");
   const [viewing, setViewing] = useState<Viewing | null>(null);
   const [problem, setProblem] = useState("");
+  // Keeps the report form alive on other tabs while it holds unsaved edits.
+  const [edited, setEdited] = useState(false);
   const [asking, setAsking] = useState(false);
   const status = data?.audit.run.status;
   const before = useRef(status);
@@ -70,7 +72,7 @@ export function Workspace({ id }: { id: string }) {
       <div role="tablist" aria-label="Audit" className="sticky top-0 z-10 -mx-2 mt-6 flex overflow-x-auto border-b border-line bg-white">
         {tabs.map(([key, label, n]) => (
           <button key={key} role="tab" aria-selected={tab === key} onClick={() => go(key)} className="-mb-px shrink-0 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-soft -outline-offset-2 hover:text-ink aria-selected:border-tyrian aria-selected:text-ink">
-            {label}{n ? <span className="ml-1.5 font-normal text-soft">{n}</span> : null}
+            {label}{key === "report" && edited ? <span className="ml-1.5 font-normal text-tyrian">unsaved</span> : null}{n ? <span className="ml-1.5 font-normal text-soft">{n}</span> : null}
           </button>
         ))}
       </div>
@@ -79,7 +81,7 @@ export function Workspace({ id }: { id: string }) {
         {tab === "documents" ? <Documents data={data} reload={reload} view={setViewing} /> : null}
         {tab === "requirements" ? <Requirements data={data} openId={Number(params.get("open")) || null} filter={params.get("show")} go={go} reload={reload} view={setViewing} /> : null}
         {tab === "questionnaires" ? <Questionnaires data={data} view={setViewing} go={go} /> : null}
-        {tab === "report" ? <Report data={data} reload={reload} /> : null}
+        {tab === "report" || edited ? <div hidden={tab !== "report"}><Report data={data} reload={reload} onEdit={setEdited} /></div> : null}
       </div>
       {viewing ? <DocumentViewer auditId={id} viewing={viewing} onClose={() => setViewing(null)} /> : null}
     </div>

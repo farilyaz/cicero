@@ -21,27 +21,34 @@ export function client(): OpenAI {
   return new OpenAI({ apiKey: key, maxRetries: 5, timeout: 90_000 });
 }
 
-export function costOf(model: string, u: { input: number; cached: number; output: number }) {
+/** Saving a prompt for reuse costs a quarter more than sending it, and reading it back a tenth. */
+export function costOf(model: string, u: { input: number; cached: number; written?: number; output: number }) {
   const p = models[model as ModelId];
-  return p ? ((u.input - u.cached) * p.input + u.cached * p.cached + u.output * p.output) / 1e6 : 0;
+  return p ? ((u.input - u.cached + (u.written ?? 0) * 0.25) * p.input + u.cached * p.cached + u.output * p.output) / 1e6 : 0;
 }
 
 export function addUsage(total: Usage, model: string, usage: OpenAI.Responses.ResponseUsage | null | undefined) {
   if (!usage) return;
-  const u = { input: usage.input_tokens, cached: usage.input_tokens_details?.cached_tokens ?? 0, output: usage.output_tokens };
+  const u = { input: usage.input_tokens, cached: usage.input_tokens_details?.cached_tokens ?? 0, written: usage.input_tokens_details?.cache_write_tokens ?? 0, output: usage.output_tokens };
   total.input += u.input; total.cached += u.cached; total.output += u.output;
   total.cost += costOf(model, u); total.calls++;
 }
 
-/** One structured call. Company content is sent with store: false. */
+/** One structured call. Company content is sent with store: false. Text in "shared" repeats across calls, so only that part is cached. */
 export async function ask<T extends z.ZodType>(o: {
-  name: string; schema: T; instructions: string; input: string | OpenAI.Responses.ResponseInput;
+  name: string; schema: T; instructions: string; shared?: string; input: string | OpenAI.Responses.ResponseInput;
   effort: "low" | "medium"; usage: Usage; signal?: AbortSignal;
 }): Promise<z.infer<T>> {
   const model = modelId();
   const { $schema: _, ...schema } = z.toJSONSchema(o.schema) as Record<string, unknown>;
   const body = {
-    model, instructions: o.instructions, input: o.input, store: false, reasoning: { effort: o.effort },
+    model, instructions: o.instructions, store: false,
+    input: o.shared && typeof o.input === "string"
+      ? [{ role: "user" as const, content: [{ type: "input_text" as const, text: o.shared, prompt_cache_breakpoint: { mode: "explicit" as const } }, { type: "input_text" as const, text: o.input }] }]
+      : o.input,
+    // Without this, the changing end of every call would be saved too, at a surcharge and never reused.
+    prompt_cache_options: { mode: "explicit" as const },
+    reasoning: { effort: o.effort },
     text: { format: { type: "json_schema" as const, name: o.name, schema, strict: true } },
   };
   let last: unknown;

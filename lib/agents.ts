@@ -312,9 +312,11 @@ function gather(corpus: Corpus, queries: string[], each: number): Chunk[] {
   return corpus.chunks.filter((c) => found.has(c));
 }
 
-// Sources come first and stay identical between calls, which is what makes the cached price apply.
-const brief = (audit: State["audit"], corpus: Corpus, chunks: Chunk[], task: string) =>
-  `Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\n\n${task}`;
+// Everything before the task is identical between calls when all documents are read in full, so it can be cached.
+const brief = (audit: State["audit"], corpus: Corpus, chunks: Chunk[], task: string) => {
+  const context = `Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\n\n`;
+  return corpus.full ? { shared: context, input: task } : { input: context + task };
+};
 
 const listed = (fs: Finding[]) => fs.map((f) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}`).join("\n");
 
@@ -347,7 +349,7 @@ export function settle(j: z.infer<typeof Judgement>["findings"][number], chunks:
 }
 
 async function judge(ctx: Ctx, group: Finding[], chunks: Chunk[], corpus: Corpus, task: string) {
-  const r = await ask({ name: "judgement", schema: Judgement, effort: "medium", usage: ctx.state.audit.run.usage, signal: ctx.signal, instructions: JUDGEMENT, input: brief(ctx.state.audit, corpus, chunks, task) });
+  const r = await ask({ name: "judgement", schema: Judgement, effort: "medium", usage: ctx.state.audit.run.usage, signal: ctx.signal, instructions: JUDGEMENT, ...brief(ctx.state.audit, corpus, chunks, task) });
   return new Map(r.findings.filter((x) => group.some((f) => f.id === x.id)).map((x) => [x.id, settle(x, chunks, claimsIn(ctx.state))]));
 }
 
@@ -416,7 +418,7 @@ async function answerQuestions(ctx: Ctx, begin: (left: number) => () => void) {
       name: "answers", schema: Answers, effort: "medium", usage, signal,
       instructions: `Answer audit questionnaire items for ${audit.company} using only the sources. Write each answer in 1 to 3 sentences, as the company would, naming the document it relies on. A company's own answer is the claim being checked, never evidence for itself, and a policy proves only what should happen. Where the question is about what is done, compare the records with the policy and the claim, and state the actual dates and numbers.
 Status: "answered" when documents or records support the answer; "partial" when only part is supported, or a policy requires it but no record shows it; "contradicted" when records or the nonconformities listed show that the company's answer or its policy is not followed, and then say so plainly; "no_evidence" when the sources do not cover it, and then say what document would. Support answers with word-for-word quotes and source ids. ${DATA_RULE}`,
-      input: brief(audit, corpus, chunks, `Nonconformities this audit found:\n${failures || "none"}\n\nQuestions:\n${group.map((q) => `id ${q.id} | ${q.question}${q.given ? `\n  Company's answer: ${q.given}` : ""}`).join("\n")}`),
+      ...brief(audit, corpus, chunks, `Nonconformities this audit found:\n${failures || "none"}\n\nQuestions:\n${group.map((q) => `id ${q.id} | ${q.question}${q.given ? `\n  Company's answer: ${q.given}` : ""}`).join("\n")}`),
     });
     for (const q of group) {
       const a = r.answers.find((x) => x.id === q.id);

@@ -29,8 +29,11 @@ export function useData<T>(url: string, pollWhile?: (d: T) => boolean) {
   const poll = !!data && !!pollWhile?.(data);
   useEffect(() => {
     if (!poll) return;
-    const t = setInterval(load, 4000);
-    return () => clearInterval(t);
+    // A tab nobody is looking at should not use up the storage quota.
+    const tick = () => { if (!document.hidden) void load(); };
+    const t = setInterval(tick, 4000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, [poll, load]);
   return { data, error, reload: load };
 }

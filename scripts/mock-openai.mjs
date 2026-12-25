@@ -60,6 +60,7 @@ export function createMock({ delay = 0 } = {}) {
     const json = (o, code = 200) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
     if (req.method === "GET") return json({ id: req.url.split("/").pop(), object: "model" });
     const body = JSON.parse(raw);
+    if (!body.stream && Array.isArray(body.input)) { const c = body.input[0].content; body.shared = c[0].prompt_cache_breakpoint ? c[0].text : ""; if (body.shared) body.input = c.map((x) => x.text).join(""); }
     state.bodies.push(body);
     if (!body.stream) {
       const input = typeof body.input === "string" ? body.input : "";

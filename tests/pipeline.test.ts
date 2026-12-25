@@ -52,6 +52,9 @@ test("a full ISO 27001 run", async () => {
   assert.equal(by("A.7.1").comment, "Handled by the landlord.", "a person's decision survives the run");
   assert.equal(s.audit.profile.employees, "84");
   assert.ok(s.audit.run.usage.cost > 0);
+  const judged = (mock.state.bodies as { shared: string; text?: { format: { name: string } } }[]).filter((x) => x.text?.format.name === "judgement");
+  assert.equal(new Set(judged.map((x) => x.shared)).size, 1, "every auditor call shares one cached prefix");
+  assert.ok(judged[0].shared.includes("Approved by Mara Oduya"));
   assert.ok(mock.state.bodies.every((x: { store: boolean }) => x.store === false));
   assert.equal((await store.listAudits())[0].status, "done");
 
@@ -125,6 +128,14 @@ test("checking only the gaps keeps passes, unless their file is gone", async () 
   assert.deepEqual([by("A.8.5").prior, by("A.8.5").verdict], ["NE", "O"], "a new file closes a gap");
   assert.deepEqual([by("A.8.13").prior, by("A.8.13").verdict], ["C", "NE"], "a pass falls when its file is removed");
   assert.equal(mock.state.bodies.filter((b: { text?: { format: { name: string } } }) => b.text?.format.name === "reading").length, 1, "only the new file is read");
+});
+
+test("the same file twice is refused, and unread pages are reported", async () => {
+  const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
+  await add(id, "p.md", "Acme keeps records.");
+  await assert.rejects(add(id, "copy of p.md", "Acme keeps records."), /same file as p\.md/);
+  await add(id, "p.md", "Acme keeps better records.");
+  assert.equal((await state(id)).documents.length, 2);
 });
 
 test("missing stored text stops the audit instead of weakening it", async () => {

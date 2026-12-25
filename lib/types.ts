@@ -33,6 +33,8 @@ export type Doc = {
   docType: string; summary: string; createdAt: string; questions: number;
   /** Passages that try to tell the auditor what to conclude. They are withheld from the auditors. */
   steering?: string[];
+  /** Fingerprint of the file, to catch the same one uploaded twice. */
+  hash?: string;
 };
 
 export type Question = {

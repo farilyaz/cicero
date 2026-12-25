@@ -1,7 +1,7 @@
 "use client";
 import { Download, Plus, Sheet, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { auditTypes, closingTopics, openingTopics, profileFields, type AuditDetail, type Profile, type ProfileField } from "@/lib/types";
 import { call, refreshAll } from "./client";
 import { ErrorNote } from "./marks";
@@ -15,7 +15,7 @@ const parts: [string, ProfileField[]][] = [
 ];
 const label = Object.fromEntries(profileFields) as Record<ProfileField, string>;
 
-export function Report({ data, reload }: { data: AuditDetail; reload: () => Promise<void> }) {
+export function Report({ data, reload, onEdit }: { data: AuditDetail; reload: () => Promise<void>; onEdit: (dirty: boolean) => void }) {
   const { audit } = data;
   const router = useRouter();
   const [form, setForm] = useState<Profile>(audit.profile);
@@ -30,6 +30,13 @@ export function Report({ data, reload }: { data: AuditDetail; reload: () => Prom
   const edit = (patch: Partial<Profile>) => { setForm({ ...form, ...patch }); setDirty(true); };
   const guard = async (work: () => Promise<unknown>) => { setError(""); try { await work(); await reload(); return true; } catch (e) { setError((e as Error).message); return false; } };
   const save = async () => { if (await guard(() => call(`/api/audits/${audit.id}`, "PATCH", { ...head, profile: form }))) { setDirty(false); refreshAll(); } };
+  useEffect(() => {
+    onEdit(dirty);
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty, onEdit]);
   const url = `/api/audits/${audit.id}/report`;
 
   const topics = (title: string, key: "openingTopics" | "closingTopics", all: string[]) => (
