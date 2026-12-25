@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readTables, type Item } from "../lib/pdf-tables.ts";
+import { join, readTables, type Item } from "../lib/pdf-tables.ts";
 
 const X = [50, 200, 300, 420];
 /** One line of a page: text at each column, 10 points high. */
@@ -51,4 +51,49 @@ test("a page of rows without headings is not given a row of data as its headings
   const r = read([page(rows(20, 30))]);
   assert.equal(r.tables.length, 0);
   assert.match(r.text[0], /Firm 20/);
+});
+
+/** Lays out cells the way browsers and Excel do: every column wraps on its own and is placed within its row. */
+function laid(rows: string[][][], how: "top" | "middle" | "bottom", x = [50, 130, 300]): Item[] {
+  let y = 700; const out: Item[] = [];
+  for (const row of rows) {
+    const most = Math.max(...row.map((c) => c.length));
+    row.forEach((lines, c) => lines.forEach((str, i) => {
+      const down = how === "top" ? i : how === "bottom" ? most - lines.length + i : (most - lines.length) / 2 + i;
+      out.push({ str, x: x[c], y: y - down * 11, w: str.length * 5, h: 10, eol: true });
+    }));
+    y -= most * 11 + 5;
+  }
+  return out;
+}
+const head = [["Item"], ["Notes"], ["Owner"]];
+const some = [[["Laptop 1"], ["kept in the", "server room", "at night"], ["Ann"]], [["Laptop 2"], ["shared by", "two people"], ["Bo"]], [["Laptop 3"], ["on loan"], []], [["Laptop 4"], ["has no lock", "on it"], ["Cy"]]];
+
+test("cells may be centred or stand on the bottom line of their row", () => {
+  for (const how of ["top", "middle", "bottom"] as const) {
+    const { tables } = readTables([laid([head, ...some], how)], [""]);
+    assert.deepEqual(tables[0]?.table.rows.map((r) => r.cells), [["Laptop 1", "kept in the server room at night", "Ann"], ["Laptop 2", "shared by two people", "Bo"], ["Laptop 3", "on loan", ""], ["Laptop 4", "has no lock on it", "Cy"]], how);
+  }
+});
+
+test("columns that stand close together stay apart", () => {
+  const rows = [["Item", "Amount", "Risk"], ["Laptop 1", "10", "Low"], ["Laptop 22", "1,200", "High"], ["Laptop 3", "", "Low"], ["Laptop 44", "9", "High"]];
+  const items = rows.flatMap((r, i) => r.map((str, c) => ({ str, x: [50, 100, 135][c], y: 700 - i * 18, w: str.length * 5, h: 10, eol: false })));
+  assert.deepEqual(readTables([items], [""]).tables[0]?.table.rows.map((r) => r.cells), rows.slice(1));
+});
+
+test("a row cut in two by the page break, first cell and all, is not counted as two", () => {
+  const row = (n: number) => [["Laptop", `${n}`], ["in the", "office"], ["Ann", "Smith"]], all = laid([head, ...[1, 2, 3, 4, 5, 6, 7].map(row)], "top");
+  const first = all.filter((i) => i.y > 625), rest = all.filter((i) => i.y <= 625).map((i) => ({ ...i, y: i.y + 75 }));
+  const { tables, unsure } = readTables([first, rest], ["", ""]);
+  assert.equal(tables.length, 0); assert.deepEqual(unsure, [1]);
+});
+
+test("a word split at the end of a line is put together again", () => {
+  const known = new Set(["nobody", "follow", "up"]);
+  assert.equal(join("because no-", "body came", known), "because nobody came");
+  assert.equal(join("a follow-", "up visit", known), "a follow-up visit");
+  assert.equal(join("SRV-", "12", known), "SRV-12");
+  assert.equal(join("pre-", "and post-checks", known), "pre- and post-checks");
+  assert.equal(join("end -", "start", known), "end - start");
 });
