@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import mammoth from "mammoth";
-import { extractText, getDocumentProxy } from "unpdf";
+import { extractTextItems, getDocumentProxy } from "unpdf";
+import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTable, tally, type Row } from "./tables.ts";
 
 export type Part = {
@@ -249,10 +250,13 @@ async function read(name: string, bytes: Buffer, kind: "auto" | "evidence" | "qu
 
   if (ext === "pdf") {
     const pdf = await getDocumentProxy(new Uint8Array(bytes));
-    const { text, totalPages } = await extractText(pdf, { mergePages: false });
+    const { items, totalPages } = await extractTextItems(pdf);
+    const plain = items.map((page) => page.map((i) => i.str + (i.hasEOL ? "\n" : "")).join(""));
+    const { text, tables } = readTables(items.map((page) => page.map((i) => ({ str: i.str, x: i.x, y: i.y, w: i.width, h: i.height || i.fontSize, eol: i.hasEOL }))), plain);
     // Judged page by page: one signed scan in a typed document must not vanish.
     const scanned = text.flatMap((t, i) => (t.replace(/\s/g, "").length < 40 ? [i + 1] : []));
-    return { ...none, parts: text.flatMap((t, i) => (scanned.includes(i + 1) ? [] : split(t, `page ${i + 1}`))), pages: totalPages, scanned };
+    return { ...none, parts: text.flatMap((t, i) => (scanned.includes(i + 1) ? [] : split(t, `page ${i + 1}`))).concat(tables.flatMap(({ table, from, to }) =>
+      split(tally(table), `table on page ${from}${to > from ? `–${to}` : ""}, ${COUNTED}`).map((p, i): Part => (i ? p : { ...p, head: table.head, cells: table.rows.map((r) => [r.n, r.cells]) })))), pages: totalPages, scanned };
   }
   if (ext === "docx") {
     const { value } = await mammoth.convertToHtml({ buffer: bytes }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
