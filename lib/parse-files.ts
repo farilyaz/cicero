@@ -6,6 +6,7 @@ import { joinTables, tableParts, type Block } from "./joined-tables.ts";
 import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
 import { joinMarks, showMarkup } from "./word.ts";
+import { readEmail } from "./email.ts";
 import { blocksOf, findQuestions, hiddenNote, questionsIn, type ParsedQuestion } from "./workbooks.ts";
 
 export type Part = {
@@ -17,7 +18,6 @@ export type Parsed = { parts: Part[]; pages: number; /** Pages with no text laye
   /** Something the person who uploaded the file should know. */ note?: string; scanned: number[]; /** Pages with a table whose rows could not be told apart for certain. */ unsure?: number[]; questions: ParsedQuestion[] };
 
 export const imageTypes: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
-export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "txt", "md", "pptx", ...Object.keys(imageTypes)];
 export const extOf = (name: string) => name.split(".").pop()!.toLowerCase();
 
 type Kind = "auto" | "evidence" | "questionnaire";
@@ -48,7 +48,7 @@ export function decode(bytes: Buffer): string {
 
 export async function loadWorkbook(bytes: Buffer, ext: string): Promise<ExcelJS.Workbook> {
   const wb = new ExcelJS.Workbook();
-  if (ext === "csv") {
+  if (ext === "csv" || ext === "tsv") {
     const ws = wb.addWorksheet("Sheet1");
     for (const row of parseCsv(decode(bytes))) ws.addRow(row);
   } else {
@@ -108,8 +108,26 @@ function sheetParts(wb: ExcelJS.Workbook): Part[] {
   return out;
 }
 
-const unescape = (s: string) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|quot|apos|nbsp|amp));/gi, (_, hex, dec, name) =>
-  hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(+dec) : ({ lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", amp: "&" } as Record<string, string>)[name.toLowerCase()]);
+const unescape = (s: string) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|quot|apos|nbsp|amp|ndash|mdash|lsquo|rsquo|ldquo|rdquo|hellip|bull|middot|copy|reg|trade|euro|pound|deg|times));/gi, (_, hex, dec, name) =>
+  hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(+dec) : ({ lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", amp: "&", ndash: "–", mdash: "—", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", hellip: "…", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™", euro: "€", pound: "£", deg: "°", times: "×" } as Record<string, string>)[name.toLowerCase()]);
+
+/** A web page names its character set inside itself. */
+const webText = (bytes: Buffer) => {
+  const set = /<meta[^>]+charset=["']?([\w-]+)/i.exec(bytes.subarray(0, 2000).toString("latin1"))?.[1];
+  if (set && !/^utf-?(8|16)/i.test(set) && bytes[0] < 0xf0) try { return new TextDecoder(set).decode(bytes); } catch { /* an unknown name */ }
+  return decode(bytes);
+};
+/** Brings a web page into the plain form that Word files are turned into, so the same code can read both. */
+function tidy(page: string): string {
+  let html = page.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|head|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<!doctype[^>]*>/gi, "")
+    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, t: string) => `<p>${t.replace(/\r?\n/g, "<br>")}</p>`).replace(/\s+/g, " ")
+    .replace(/<(\/?)([a-z][\w-]*)/gi, (_, end: string, tag: string) => `<${end}${tag.toLowerCase()}`).replace(/<\/(div|section|article|header|footer|main|nav|dt|dd|blockquote|caption|option|label|button|title)>/g, "</p>");
+  const many = (re: RegExp) => (html.match(re) ?? []).length;
+  // Closing a cell or a row is optional in a web page.
+  if (many(/<t[dhr]\b/g) > many(/<\/t[dhr]>/g) && !/<table\b(?:(?!<\/table)[\s\S])*<table\b/.test(html))
+    html = html.replace(/<\/t[dhr]>/g, "").replace(/<table\b[\s\S]*?(?:<\/table>|$)/g, (t) => t.replace(/<\/?(thead|tbody|tfoot)\b[^>]*>/g, "").split(/(?=<tr\b)/).map((r) => (r.startsWith("<tr") ? `${r.replace(/<\/table>/g, "").split(/(?=<t[dh]\b)/).map((c, i) => (i ? `${c}${c.startsWith("<th") ? "</th>" : "</td>"}` : c)).join("")}</tr>${/<\/table>/.test(r) ? "</table>" : ""}` : r)).join(""));
+  return html;
+}
 
 /** Paragraph text from Word ("w") or PowerPoint ("a") XML. */
 const xmlText = (xml: string, ns: "w" | "a") => xml.split(`</${ns}:p>`).map((p) =>
@@ -203,7 +221,7 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
   const ext = extOf(name);
   const none = { questions: [], scanned: [], kind: "evidence" as const };
 
-  if (ext === "xlsx" || ext === "xlsm" || ext === "csv") {
+  if (ext === "xlsx" || ext === "xlsm" || ext === "csv" || ext === "tsv") {
     const wb = await loadWorkbook(bytes, ext);
     const questions = kind === "evidence" ? [] : findQuestions(wb);
     if (questions.length && (kind === "questionnaire" || isAsking(questions))) return { note: hiddenNote(wb, false), parts: answered(questions), pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
@@ -255,7 +273,17 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     const parts = split(decode(bytes), "");
     return { ...none, parts: parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), pages: 1 };
   }
+  if (ext === "html" || ext === "htm") {
+    const { html, parts: counted } = wordTables(tidy(webText(bytes)), "evidence"), parts = split(htmlText(html), "");
+    return { ...none, pages: 1, parts: [...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...counted] };
+  }
+  if (ext === "eml") {
+    const m = readEmail(bytes), n = m.attachments.length, body = m.text || htmlText(tidy(m.html));
+    const head = [["From", m.from], ["To", m.to], ["Cc", m.cc], ["Sent", m.date], ["Subject", m.subject], ["Attachments", m.attachments.join(", ")]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n");
+    return { ...none, pages: 1, parts: split(`${head}\n\n${body}`, "email"), note: n ? `This email came with ${n === 1 ? "a file" : `${n} files`} that Cicero has not read: ${m.attachments.slice(0, 5).join(", ")}${n > 5 ? " and others" : ""}. If ${n === 1 ? "it matters" : "they matter"}, save and upload ${n === 1 ? "it" : "them"} too.` : "" };
+  }
   if (imageTypes[ext]) return { ...none, parts: [], pages: 1, scanned: [1] };
+  if (ext === "msg") throw new Error("Outlook .msg files can’t be read. Save the email as .eml or PDF and upload it again.");
   if (ext === "doc" || ext === "xls" || ext === "ppt") throw new Error(`Old .${ext} files can’t be read. Save it as .${ext}x and upload again.`);
   throw new Error(`.${ext} files aren’t supported.`);
 }

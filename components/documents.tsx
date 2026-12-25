@@ -2,26 +2,30 @@
 import { Download, FileText, Sheet, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { stillNeeded, type AuditDetail } from "@/lib/types";
+import { accepted, fromDrop, fromFiles, unpack } from "@/lib/unpack";
 import { call, refreshAll } from "./client";
 import { Gather } from "./gather";
 import { ErrorNote } from "./marks";
 import type { Viewing } from "./workspace";
 
-const accept = ".pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md,.pptx,.png,.jpg,.jpeg,.webp";
+const accept = [...accepted, "zip"].map((t) => `.${t}`).join(",");
 const DIRECT = 4_000_000, LIMIT = 30 * 1024 * 1024;
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
 export function Documents({ data, reload, view, go }: { data: AuditDetail; reload: () => Promise<void>; view: (v: Viewing) => void; go: (tab: string, extra?: string) => void }) {
   const { audit, documents } = data;
   const [queue, setQueue] = useState<string[]>([]);
+  const [opening, setOpening] = useState(false);
   const [sent, setSent] = useState<number | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [over, setOver] = useState(false);
-  const locked = audit.run.status === "running";
+  const locked = audit.run.status === "running", busy = opening || !!queue.length;
   const needed = audit.run.status === "done" ? stillNeeded(audit, data.findings) : [];
 
-  async function upload(files: File[], kind = "auto") {
-    setErrors([]); setQueue(files.map((f) => f.name));
+  async function upload(found: ReturnType<typeof fromDrop>, kind = "auto") {
+    setErrors([]); setOpening(true);
+    const { files, problems } = await found.then(unpack).catch(() => ({ files: [], problems: ["Those files could not be opened. Try again."] }));
+    setOpening(false); setErrors(problems); setQueue(files.map((f) => f.name));
     for (const f of files) {
       const url = `/api/audits/${audit.id}`;
       try {
@@ -44,19 +48,19 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
     refreshAll();
   }
   const remove = async (doc: string) => { try { await call(`/api/audits/${audit.id}/documents/${doc}`, "DELETE"); refreshAll(); } catch (e) { setErrors([(e as Error).message]); } };
-  const pick = (kind: string) => (e: React.ChangeEvent<HTMLInputElement>) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; if (files.length) void upload(files, kind); };
+  const pick = (kind: string) => (e: React.ChangeEvent<HTMLInputElement>) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; if (files.length) void upload(Promise.resolve(fromFiles(files)), kind); };
 
   return (
     <div className="space-y-6">
       <div onDragOver={(e) => { e.preventDefault(); if (!locked) setOver(true); }} onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); if (!locked && !queue.length) void upload([...e.dataTransfer.files]); }}
+        onDrop={(e) => { e.preventDefault(); setOver(false); if (!locked && !busy) void upload(fromDrop(e.dataTransfer)); }}
         className={`rounded-lg border-2 border-dashed px-6 py-8 text-center ${over ? "border-tyrian bg-tyrian-tint" : "border-line"}`}>
-        <p className="font-medium">{queue.length ? `${sent === null ? "Reading" : `Uploading ${sent}% of`} ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop policies, records and question sheets here"}</p>
-        <p className="mt-1 text-sm text-soft">PDF, Word, Excel, CSV, PowerPoint, text and scanned images, up to 30 MB each. Cicero keeps the text, not the files.</p>
+        <p className="font-medium">{opening ? "Opening the files" : queue.length ? `${sent === null ? "Reading" : `Uploading ${sent}% of`} ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop files, a folder or a ZIP file here"}</p>
+        <p className="mt-1 text-sm text-soft">Policies, records and question sheets: PDF, Word, Excel, CSV, PowerPoint, emails (.eml), web pages, text and scanned images, up to 30 MB each. Cicero keeps the text, not the files.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           {([["auto", "Upload files", accept, Upload], ["questionnaire", "Upload question sheet", ".xlsx,.xlsm,.csv,.docx", Sheet]] as const).map(([kind, label, types, Icon]) => (
-            <label key={kind} className={`btn cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-tyrian ${kind === "auto" ? "btn-primary" : ""} ${locked || queue.length ? "pointer-events-none opacity-50" : ""}`}>
-              <Icon className="size-4" />{label}<input type="file" multiple accept={types} disabled={locked || !!queue.length} className="sr-only" onChange={pick(kind)} />
+            <label key={kind} className={`btn cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-tyrian ${kind === "auto" ? "btn-primary" : ""} ${locked || busy ? "pointer-events-none opacity-50" : ""}`}>
+              <Icon className="size-4" />{label}<input type="file" multiple accept={types} disabled={locked || busy} className="sr-only" onChange={pick(kind)} />
             </label>
           ))}
         </div>
