@@ -82,12 +82,14 @@ function Meeting({ title, attendees, topics, done }: { title: string; attendees:
   );
 }
 
+const long = (f: Finding) => f.comment.length + f.gap.length > 2500;
+
 function Requirement({ f }: { f: Finding }) {
   const bad = f.verdict === "NC_MAJOR" || f.verdict === "NC_MINOR" || f.verdict === "NE";
   const seen = [...new Map(f.evidence.map((e) => [`${e.document}|${e.locator}`, `${e.document} (${e.locator})`])).values()];
   // Rows stay on one page unless the text is too long to fit on one.
   return (
-    <View style={s.row} wrap={f.comment.length + f.gap.length > 2500}>
+    <View style={s.row} wrap={long(f)}>
       <Cell w="42%"><Text style={s.b}>{t(`${f.ref} ${f.title}`)}</Text>{f.question !== f.title ? <Text>{t(f.question)}</Text> : null}</Cell>
       <Cell w={48} style={{ alignItems: "center", justifyContent: "center" }}>
         <Text style={{ fontWeight: 700, fontSize: 11, color: tone[f.verdict] }}>{verdicts[f.verdict].code}</Text>
@@ -175,12 +177,16 @@ export async function renderReport({ audit, findings, documents, logos }: State)
             <Cell w={48}><Text style={[s.b, { fontSize: 8, textAlign: "center" }]}>C/O/NC</Text></Cell>
             <Cell><Text style={[s.b, { textAlign: "center" }]}>Comments</Text></Cell>
           </View>
-          {sections.map((name) => (
-            <View key={name}>
-              <Text style={s.bar} minPresenceAhead={70}>{t(name)}</Text>
-              {findings.filter((f) => f.section === name).map((f) => <Requirement key={f.id} f={f} />)}
-            </View>
-          ))}
+          {sections.map((name) => {
+            const [first, ...rest] = findings.filter((f) => f.section === name);
+            // The heading travels with its first row, so it never sits alone at the foot of a page.
+            return (
+              <View key={name}>
+                <View wrap={long(first)}><Text style={s.bar}>{t(name)}</Text><Requirement f={first} /></View>
+                {rest.map((f) => <Requirement key={f.id} f={f} />)}
+              </View>
+            );
+          })}
         </View>
         <Text style={[s.small, { marginTop: 6 }]}>C: conforms. O: conforms, with an opportunity for improvement. NC: nonconformity. NE: not evidenced in the documents supplied. NA: not applicable.</Text>
       </Page>

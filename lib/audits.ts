@@ -141,18 +141,20 @@ export async function updateFinding(id: string, findingId: number, o: { verdict?
 }
 
 /** Reads the file, keeps its text and lets the file itself go. */
-export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer) => Promise<Part[]>): Promise<Doc> {
+export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer, pages: number[]) => Promise<Part[]>): Promise<Doc> {
   const { data: before } = await load(id);
   if (before.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
   const safe = path.basename(name).slice(0, 200) || "file";
   const parsed = await parseFile(safe, bytes, kind);
   // A scan that came back as nothing but [illegible] marks was not read.
-  const parts = parsed.needsOcr ? (await transcribe(safe, bytes)).filter((p) => /[\p{L}\p{N}]/u.test(p.text.replace(/\[illegible\]/gi, ""))) : parsed.parts;
+  const scans = parsed.scanned.length ? (await transcribe(safe, bytes, parsed.scanned)).filter((p) => /[\p{L}\p{N}]/u.test(p.text.replace(/\[illegible\]/gi, ""))) : [];
+  const pageOf = (p: Part) => Number(/\d+/.exec(p.locator)?.[0] ?? 0);
+  const parts = scans.length ? [...parsed.parts, ...scans].sort((a, b) => pageOf(a) - pageOf(b)) : parsed.parts;
   const docId = crypto.randomBytes(6).toString("hex");
   const chars = parts.reduce((n, p) => n + p.text.length, 0);
   const doc: Doc = {
     id: docId, auditId: id, no: 0, name: safe, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
-    error: chars || parsed.questions.length ? "" : parsed.needsOcr ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
+    error: chars || parsed.questions.length ? "" : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
   };
   if (parts.length) await writeJson(textKey(id, docId), parts, null);
   try {

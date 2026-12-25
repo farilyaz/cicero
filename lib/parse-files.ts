@@ -5,7 +5,8 @@ import { extractText, getDocumentProxy } from "unpdf";
 
 export type Part = { locator: string; text: string };
 export type ParsedQuestion = { sheet: string; row: number; ref: string; question: string; given: string };
-export type Parsed = { parts: Part[]; pages: number; needsOcr: boolean; questions: ParsedQuestion[] };
+export type Parsed = { parts: Part[]; pages: number; /** Pages with no text layer, which must be read as images. */
+  scanned: number[]; questions: ParsedQuestion[] };
 
 export const imageTypes: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
 export const accepted = ["pdf", "docx", "xlsx", "csv", "txt", "md", "pptx", ...Object.keys(imageTypes)];
@@ -36,17 +37,26 @@ function cellText(cell: ExcelJS.Cell): string {
   if (typeof v === "object") {
     if ("richText" in v) return v.richText.map((r) => r.text).join("").trim();
     if ("result" in v) return v.result instanceof Date ? v.result.toISOString().slice(0, 10) : String(v.result ?? "").trim();
-    if ("text" in v) return String(v.text).trim();
+    if ("text" in v) { const t = v.text as unknown; return (t && typeof t === "object" && "richText" in t ? (t as ExcelJS.CellRichTextValue).richText.map((r) => r.text).join("") : String(t)).trim(); }
     if ("error" in v || "formula" in v) return "";
   }
+  // People read 73%, so a quote must not say 0.73.
+  if (typeof v === "number" && /%/.test(cell.numFmt ?? "")) return `${+(v * 100).toFixed(2)}%`;
   return String(v).trim();
+}
+
+/** Text files arrive in whatever encoding the company's software used. */
+export function decode(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("windows-1252").decode(bytes); }
 }
 
 export async function loadWorkbook(bytes: Buffer, ext: string): Promise<ExcelJS.Workbook> {
   const wb = new ExcelJS.Workbook();
   if (ext === "csv") {
     const ws = wb.addWorksheet("Sheet1");
-    for (const row of parseCsv(bytes.toString("utf8"))) ws.addRow(row);
+    for (const row of parseCsv(decode(bytes))) ws.addRow(row);
   } else {
     await wb.xlsx.load(bytes as unknown as ArrayBuffer);
   }
@@ -57,6 +67,9 @@ export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false;
   const src = text.replace(/^\uFEFF/, "");
+  // Excel writes semicolons or tabs in many regions. The heading row shows which.
+  const heading = src.split("\n", 1)[0].replace(/"[^"]*"/g, "");
+  const sep = [",", ";", "\t"].reduce((a, b) => (heading.split(b).length > heading.split(a).length ? b : a));
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (quoted) {
@@ -64,7 +77,7 @@ export function parseCsv(text: string): string[][] {
       else if (c === '"') quoted = false;
       else cell += c;
     } else if (c === '"') quoted = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === sep) { row.push(cell); cell = ""; }
     else if (c === "\n") { row.push(cell.replace(/\r$/, "")); rows.push(row); row = []; cell = ""; }
     else cell += c;
   }
@@ -135,9 +148,31 @@ function sheetParts(wb: ExcelJS.Workbook): Part[] {
   return out;
 }
 
-export async function parseFile(name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire"): Promise<Parsed & { kind: "evidence" | "questionnaire" }> {
+const unescape = (s: string) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|quot|apos|nbsp|amp));/gi, (_, hex, dec, name) =>
+  hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(+dec) : ({ lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", amp: "&" } as Record<string, string>)[name.toLowerCase()]);
+
+/** Paragraph text from Word ("w") or PowerPoint ("a") XML. */
+const xmlText = (xml: string, ns: "w" | "a") => xml.split(`</${ns}:p>`).map((p) =>
+  unescape([...p.matchAll(new RegExp(`<${ns}:t(?: [^>]*)?>([^<]*)</${ns}:t>|<${ns}:(?:tab|br)(?: [^>]*)?/>`, "g"))].map((m) => m[1] ?? " ").join(""))).filter((l) => l.trim()).join("\n");
+
+/** Table rows stay on one line, so a cell keeps its row's meaning. */
+const htmlText = (html: string) => unescape(html
+  .replace(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g, (_, cell: string) => `${cell.replace(/<\/(p|li|h\d)>|<br ?\/>/g, " ").replace(/<[^>]+>/g, "").trim()} | `)
+  .replace(/( \| )?<\/tr>/g, "\n").replace(/<\/(p|li|h\d|table)>/g, "\n\n").replace(/<br ?\/>/g, "\n").replace(/<[^>]+>/g, ""));
+
+/** Turns a library's complaint into something a person can act on. */
+export async function parseFile(...args: Parameters<typeof read>): ReturnType<typeof read> {
+  try { return await read(...args); } catch (e) {
+    const m = e instanceof Error ? e.message : String(e), bytes = args[1];
+    if (/password|encrypt/i.test(m) || (/^(docx|xlsx|pptx)$/.test(extOf(args[0])) && bytes.subarray(0, 4).toString("hex") === "d0cf11e0")) throw new Error("This file is password-protected. Remove the password and upload it again.");
+    if (/central directory|end of data|corrupt|invalid pdf|not a zip|can't find|could not find/i.test(m)) throw new Error("This file is damaged or isn’t really the type its name says.");
+    throw e;
+  }
+}
+
+async function read(name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire"): Promise<Parsed & { kind: "evidence" | "questionnaire" }> {
   const ext = extOf(name);
-  const none = { questions: [], needsOcr: false, kind: "evidence" as const };
+  const none = { questions: [], scanned: [], kind: "evidence" as const };
 
   if (ext === "xlsx" || ext === "csv") {
     const wb = await loadWorkbook(bytes, ext);
@@ -148,7 +183,7 @@ export async function parseFile(name: string, bytes: Buffer, kind: "auto" | "evi
       // Only answered rows count as evidence: a question on its own proves nothing.
       const parts = questions.filter((q) => q.given).flatMap((q) =>
         split(`Question: ${q.question}\nCompany's own answer: ${q.given}`, `${q.sheet}, row ${q.row}`));
-      return { parts, pages: wb.worksheets.length, needsOcr: false, questions, kind: "questionnaire" };
+      return { parts, pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
     }
     if (kind === "questionnaire") throw new Error("No question column found. Give the column a heading such as “Question” or “Requirement”.");
     return { ...none, parts: sheetParts(wb), pages: wb.worksheets.length };
@@ -158,30 +193,39 @@ export async function parseFile(name: string, bytes: Buffer, kind: "auto" | "evi
   if (ext === "pdf") {
     const pdf = await getDocumentProxy(new Uint8Array(bytes));
     const { text, totalPages } = await extractText(pdf, { mergePages: false });
-    const chars = text.join("").replace(/\s/g, "").length;
-    return { ...none, parts: text.flatMap((t, i) => split(t, `page ${i + 1}`)), pages: totalPages, needsOcr: chars < totalPages * 40 };
+    // Judged page by page: one signed scan in a typed document must not vanish.
+    const scanned = text.flatMap((t, i) => (t.replace(/\s/g, "").length < 40 ? [i + 1] : []));
+    return { ...none, parts: text.flatMap((t, i) => (scanned.includes(i + 1) ? [] : split(t, `page ${i + 1}`))), pages: totalPages, scanned };
   }
   if (ext === "docx") {
-    const { value } = await mammoth.extractRawText({ buffer: bytes });
-    const parts = split(value, "");
-    return { ...none, parts: parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), pages: 1 };
+    const { value } = await mammoth.convertToHtml({ buffer: bytes }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
+    // Versions and approvals often sit only in the header or footer.
+    const zip = await JSZip.loadAsync(bytes);
+    const edges = await Promise.all(Object.keys(zip.files).filter((f) => /^word\/(header|footer)\d*\.xml$/.test(f)).sort().map(async (f) => xmlText(await zip.file(f)!.async("string"), "w")));
+    const parts = split(htmlText(value), "");
+    return {
+      ...none, pages: 1,
+      parts: [...split([...new Set(edges.filter((e) => /\p{L}{3}/u.test(e)))].join("\n"), "header and footer"), ...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` }))],
+    };
   }
   if (ext === "pptx") {
     const zip = await JSZip.loadAsync(bytes);
     const slides = Object.keys(zip.files).map((f) => /^ppt\/slides\/slide(\d+)\.xml$/.exec(f)).filter((m) => m != null).sort((a, b) => +a[1] - +b[1]);
     const parts: Part[] = [];
     for (const m of slides) {
-      const xml = await zip.file(m[0])!.async("string");
-      const text = xml.split("</a:p>").map((p) => [...p.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((t) => t[1]).join("")).join("\n");
-      parts.push(...split(text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&"), `slide ${m[1]}`));
+      parts.push(...split(xmlText(await zip.file(m[0])!.async("string"), "a"), `slide ${m[1]}`));
+      const rels = await zip.file(`ppt/slides/_rels/slide${m[1]}.xml.rels`)?.async("string");
+      const notes = /notesSlides\/(notesSlide\d+\.xml)/.exec(rels ?? "")?.[1];
+      const said = notes ? xmlText((await zip.file(`ppt/notesSlides/${notes}`)?.async("string")) ?? "", "a").replace(/^\d+$/gm, "") : "";
+      parts.push(...split(said, `slide ${m[1]}, speaker notes`));
     }
     return { ...none, parts, pages: slides.length };
   }
   if (ext === "txt" || ext === "md") {
-    const parts = split(bytes.toString("utf8"), "");
+    const parts = split(decode(bytes), "");
     return { ...none, parts: parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), pages: 1 };
   }
-  if (imageTypes[ext]) return { ...none, parts: [], pages: 1, needsOcr: true };
+  if (imageTypes[ext]) return { ...none, parts: [], pages: 1, scanned: [1] };
   if (ext === "doc" || ext === "xls" || ext === "ppt") throw new Error(`Old .${ext} files can’t be read. Save it as .${ext}x and upload again.`);
   throw new Error(`.${ext} files aren’t supported.`);
 }

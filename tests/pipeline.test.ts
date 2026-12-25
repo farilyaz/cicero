@@ -42,7 +42,7 @@ test("a full ISO 27001 run", async () => {
   const s = await state(id);
   assert.equal(s.audit.run.error, "");
   assert.equal(s.audit.run.status, "done");
-  assert.equal(s.lease.attempts, 1, "two workers cannot claim the same audit");
+  assert.equal(mock.state.bodies.filter((x: { text?: { format: { name: string } } }) => x.text?.format.name === "conclusion").length, 1, "two workers cannot claim the same audit");
   const by = (ref: string) => s.findings.find((f) => f.ref === ref)!;
   assert.equal(s.findings.filter((f) => f.verdict === "PENDING").length, 0, "requirements the model skipped are asked again");
   assert.equal(by("A.5.15").verdict, "NC_MINOR");
