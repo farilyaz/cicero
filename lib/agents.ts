@@ -5,12 +5,12 @@ import type { State } from "./audits.ts";
 import { findSteering, normalize, renderChunks, searcher, terms, verifyQuotes, withhold, type Chunk } from "./evidence.ts";
 import { getFramework } from "./frameworks/index.ts";
 import { UserError, apiKey, ask, explain } from "./llm.ts";
-import { joinTables, scanBlocks, tableParts } from "./joined-tables.ts";
+import { agree, joinTables, scanBlocks, tableParts, type Page } from "./joined-tables.ts";
 import { extOf, imageTypes, split, type Part } from "./parse-files.ts";
 import { Conflict, readJson, update, writeJson } from "./storage.ts";
 import {
   type Finding, type StageKey, type Verdict,
-  countVerdicts, emptyUsage, failures, outcomeOf, outcomes, profileFields, stageKeys, verdicts,
+  countVerdicts, emptyUsage, failures, outcomeOf, outcomes, profileFields, stageKeys, verdicts, type Usage,
 } from "./types.ts";
 import { Plan, compare, hits, outline, sheetsIn } from "./compare.ts";
 import { COUNTED } from "./tables.ts";
@@ -335,25 +335,33 @@ export type Scan = { parts: Part[]; /** Pages with a table that could not be cou
 export async function transcribe(name: string, bytes: Buffer, pages: number[]): Promise<Scan> {
   if (pages.length > 60) throw new UserError("This file has more than 60 scanned pages. Split it, or upload a version with selectable text.");
   const data = bytes.toString("base64"), type = imageTypes[extOf(name)];
-  const read = (want: number[]) => metered(async (usage) => {
+  const once = async (want: number[], usage: Usage): Promise<Page[]> => {
     const r = await ask({
       name: "transcript", schema: Transcript, effort: "low", usage,
-      instructions: `Transcribe scanned pages exactly as written. Do not summarize or correct them. Mark unreadable words as [illegible]. Keep each table row on one line, with cells separated by " | ", and give every row of a table the same number of cells: write (blank) for an empty cell, and repeat the value of a merged cell on each row it covers. Copy every row. ${DATA_RULE}`,
+      instructions: `Transcribe scanned pages exactly as written. Do not summarize or correct them. Mark unreadable words as [illegible]. Keep each table row on one line, with cells separated by " | ", and give every row of a table the same number of cells: write (blank) for an empty cell, and repeat the value of a merged cell on each row it covers. Copy every row. Never fill an empty cell with what the cells around it suggest: which cells are empty matters more than anything else in a table. ${DATA_RULE}`,
       input: [{ role: "user", content: [
         type ? { type: "input_image", image_url: `data:${type};base64,${data}`, detail: "high" } : { type: "input_file", filename: "scan.pdf", file_data: `data:application/pdf;base64,${data}` },
         { type: "input_text", text: type ? "This is page 1." : `Transcribe only page ${want.join(", ")} of the file, counting from 1.` },
       ] }],
     });
     return r.pages.filter((p) => type || want.includes(p.page)).map((p) => ({ page: type ? 1 : p.page, text: p.text }));
+  };
+  const read = (want: number[]) => metered(async (usage) => {
+    const got = await once(want, usage);
+    // Pages with a table are read a second time, on their own account, so that a guessed cell shows up.
+    const tables = got.filter((p) => scanBlocks([p]).some((b) => b.rows.length > 2 && b.rows[0].length > 2));
+    if (!tables.length) return got;
+    const again = await once(tables.map((p) => p.page), usage);
+    return got.map((p) => (tables.includes(p) ? agree(p, again.find((x) => x.page === p.page)) : p));
   });
-  const groups = batches(pages, 6), out: { page: number; text: string }[][] = [];
+  const groups = batches(pages, 6), out: Page[][] = [];
   // Saved at once, even if a page fails: this function may shut down before a small amount would be written.
   try { await Promise.all(Array.from({ length: Math.min(CONCURRENCY, groups.length) }, async (_, w) => { for (let i = w; i < groups.length; i += CONCURRENCY) out[i] = await read(groups[i]); })); }
   finally { await recordSpend(0, true); }
   const all = out.flat().sort((a, b) => a.page - b.page);
   const { tables, unsure } = joinTables(scanBlocks(all), pages.filter((n) => !all.some((p) => p.page === n)));
   return {
-    parts: [...all.flatMap((p) => split(p.text, `page ${p.page}, from scan`)), ...tableParts(tables, (from, to) => `table on page ${from}${to > from ? `–${to}` : ""}, from scan`, "Read from a scan, so single values may have been misread.\n")],
+    parts: [...all.flatMap((p) => split(p.text, `page ${p.page}, from scan`)), ...tableParts(tables, (from, to) => `table on page ${from}${to > from ? `–${to}` : ""}, from scan`, "Read twice from a scan. Single values may still have been misread, and a cell marked unclear must be checked on paper.\n")],
     unsure,
   };
 }

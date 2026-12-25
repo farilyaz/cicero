@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import JSZip from "jszip";
-import { joinTables, scanBlocks } from "../lib/joined-tables.ts";
+import { agree, joinTables, scanBlocks } from "../lib/joined-tables.ts";
 import { parseFile } from "../lib/parse-files.ts";
 
 const HEAD = ["Supplier", "Risk", "Signed"];
@@ -55,4 +55,13 @@ test("rows without any headings are not given one of them as a heading", () => {
 test("two different tables stay apart", () => {
   const r = joinTables([{ page: 1, rows: [HEAD, ...rows(1, 5)] }, { page: 2, rows: [["Asset", "Owner", "Site"], ["PC 1", "Ann", "Leeds"], ["PC 2", "Bo", "York"], ["PC 3", "Cy", "Hull"]] }]);
   assert.deepEqual(r.tables.map(names), [["Firm 1", "Firm 2", "Firm 3", "Firm 4", "Firm 5"], ["PC 1", "PC 2", "PC 3"]]);
+});
+
+test("a cell that two readings of a scan disagree on is marked, not guessed", () => {
+  const a = { page: 1, text: "Register\nFirm | Risk | Signed\nA | Low | 2025-09-10\nB | High | 2025-01-01." }, read = (text: string) => agree(a, { page: 1, text });
+  const r = read("Register\n| Firm | Risk | Signed |\n|---|---|---|\n| A | Low | (blank) |\n| b | High | 2025-01-01 |");
+  assert.equal(r.text, "Register\nFirm | Risk | Signed\nA | Low | [unclear: 2025-09-10 or (blank)]\nB | High | 2025-01-01.");
+  assert.equal(r.torn, undefined);
+  assert.equal(read("Firm | Risk | Signed\nA | Low | 2025-09-10").torn, true, "a row is missing");
+  assert.equal(agree(a, undefined).torn, true);
 });
