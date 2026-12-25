@@ -1,7 +1,8 @@
 /** Reads a saved email (.eml): who wrote to whom and when, what it says and what came with it. Runs on the server and in the browser. */
+import { lettersOf } from "./letters.ts";
 import { DAMAGED, Refused } from "./safe.ts";
 
-export type Email = { from: string; to: string; cc: string; date: string; subject: string; text: string; html: string; attachments: string[]; /** The same attachments, unpacked only when read. */ files: { name: string; read: () => Uint8Array<ArrayBuffer> }[] };
+export type Email = { from: string; to: string; cc: string; date: string; subject: string; text: string; html: string; attachments: string[]; /** The same attachments, unpacked only when read. */ files: { name: string; read: () => Uint8Array<ArrayBuffer> }[]; /** Attachments that are only named, such as a link to a shared folder. */ missing: string[]; /** The words are there, but in a form that is not read. */ wordless?: boolean };
 type Part = { type: string; params: Record<string, string>; headers: Map<string, string>; body: string };
 
 /** One character for each byte, and back. */
@@ -10,11 +11,10 @@ const bytesOf = (s: string) => { const b = new Uint8Array(s.length); for (let i 
 const from64 = (s: string) => { const clean = s.replace(/[^A-Za-z\d+/]/g, ""); return bytesOf(atob(clean.length % 4 === 1 ? clean.slice(0, -1) : clean)); };
 const join = (all: Uint8Array[]) => { const out = new Uint8Array(all.reduce((n, b) => n + b.length, 0)); let at = 0; for (const b of all) { out.set(b, at); at += b.length; } return out; };
 
-const decoder = (charset = "utf-8") => { try { return new TextDecoder(charset); } catch { return new TextDecoder("windows-1252"); } };
-const say = (bytes: Uint8Array, charset?: string) => {
+export const say = (bytes: Uint8Array, charset?: string) => {
   // Plenty of programs name the wrong character set, or none.
-  if (!charset || /^(utf-?8|us-ascii)$/i.test(charset)) { try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("windows-1252").decode(bytes); } }
-  return decoder(charset).decode(bytes);
+  if (!charset || /^(utf-?8|us-ascii)$/i.test(charset)) { try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return lettersOf(bytes); } }
+  try { return lettersOf(bytes, charset); } catch { return lettersOf(bytes); }
 };
 /** Spaces at the end of a line are not part of the message. */
 const trimLines = (s: string) => s.split("\n").map((l) => { let end = l.endsWith("\r") ? l.length - 1 : l.length; while (end && (l[end - 1] === " " || l[end - 1] === "\t")) end--; return l.slice(0, end); }).join("\n");
@@ -60,17 +60,26 @@ const contentOf = (p: Part) => {
 };
 const bodyOf = (p: Part) => say(contentOf(p), p.params.charset);
 
+/** The day as the sender saw it, not as it was in London. */
+export function senderTime(date: string): string {
+  const at = new Date(date), zone = /([+-])(\d\d)(\d\d)\b/.exec(date), shift = zone ? (zone[1] === "-" ? -1 : 1) * (+zone[2] * 60 + +zone[3]) : 0;
+  return !date || Number.isNaN(+at) ? date : new Date(+at + shift * 60_000).toISOString().slice(0, 16).replace("T", " ");
+}
+
+/** Writes an email out as a file of its own, for one that was found inside another. */
+export function toEml(m: Email, sent: string): Uint8Array<ArrayBuffer> {
+  const pack = (b: Uint8Array) => btoa(chars(b)).replace(/.{76}/g, "$&\r\n"), utf = (s: string) => new TextEncoder().encode(s), mark = "cicero-part";
+  const head = (k: string, v: string) => (v ? `${k}: ${/^[\x20-\x7e]*$/.test(v) ? v : `=?utf-8?B?${btoa(chars(utf(v)))}?=`}\r\n` : "");
+  const part = (type: string, body: Uint8Array, more = "") => `--${mark}\r\nContent-Type: ${type}\r\nContent-Transfer-Encoding: base64\r\n${more}\r\n${pack(body)}\r\n`;
+  return bytesOf(`From: ${head("", m.from).slice(2) || "\r\n"}${head("To", m.to)}${head("Cc", m.cc)}${head("Date", sent)}${head("Subject", m.subject)}Content-Type: multipart/mixed; boundary="${mark}"\r\n\r\n${m.text ? part("text/plain; charset=utf-8", utf(m.text)) : m.html ? part("text/html; charset=utf-8", utf(m.html)) : ""}${m.files.map((f) => part("application/octet-stream", f.read(), `Content-Disposition: attachment; filename*=utf-8''${encodeURIComponent(f.name.replace(/[\ud800-\udfff]/g, ""))}\r\n`)).join("")}--${mark}--\r\n`);
+}
+
 export function readEmail(bytes: Uint8Array): Email {
   // One character for each byte, so nothing is lost before each part's own character set is known.
   const root = partOf(chars(bytes).replace(/^\s*From [^\n]*\n/, "").replace(/^\s+/, "")), h = (k: string) => words(root.headers.get(k) ?? "");
   if (!root.headers.has("from") && !root.headers.has("subject")) throw new Refused(DAMAGED);
-  const out: Email = { from: h("from"), to: h("to"), cc: h("cc"), date: h("date"), subject: h("subject"), text: "", html: "", attachments: [], files: [] }, found: { name: string; part: Part; cid: string }[] = [];
-  const at = new Date(out.date);
-  if (out.date && !Number.isNaN(+at)) {
-    // The day as the sender saw it, not as it was in London.
-    const zone = /([+-])(\d\d)(\d\d)\b/.exec(out.date), shift = zone ? (zone[1] === "-" ? -1 : 1) * (+zone[2] * 60 + +zone[3]) : 0;
-    out.date = new Date(+at + shift * 60_000).toISOString().slice(0, 16).replace("T", " ");
-  }
+  const out: Email = { from: h("from"), to: h("to"), cc: h("cc"), date: h("date"), subject: h("subject"), text: "", html: "", attachments: [], files: [], missing: [] }, found: { name: string; part: Part; cid: string }[] = [];
+  out.date = senderTime(out.date);
   const walk = (p: Part, depth: number) => {
     const name = words(p.params.filename ?? p.params.name ?? ""), attached = /^\s*attachment/i.test(p.headers.get("content-disposition") ?? "");
     if (p.type.startsWith("multipart/") && p.params.boundary && depth < 20) {

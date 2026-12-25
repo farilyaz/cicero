@@ -73,7 +73,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
         onDrop={(e) => { e.preventDefault(); setOver(false); if (!locked && !busy) void upload(fromDrop(e.dataTransfer)); }}
         className={`rounded-lg border-2 border-dashed px-6 py-8 text-center ${over ? "border-tyrian bg-tyrian-tint" : "border-line"}`}>
         <p className="font-medium">{opening ? "Opening the files" : queue.length ? `${sent === null ? "Reading" : `Uploading ${sent}% of`} ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop files, a folder or a ZIP file here"}</p>
-        <p className="mt-1 text-sm text-soft">Policies, records and question sheets: PDF, Word, Excel, CSV, PowerPoint, emails (.eml) with their attachments, web pages, text and scanned images, up to 30 MB each. Cicero keeps the text, not the files.</p>
+        <p className="mt-1 text-sm text-soft">Policies, records and question sheets: PDF, Word, Excel, CSV, PowerPoint, emails (.eml or .msg) with their attachments, web pages, text and scanned images, up to 30 MB each. Cicero keeps the text, not the files.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           {([["auto", "Upload files", accept, Upload], ["questionnaire", "Upload question sheet", ".xlsx,.xlsm,.csv,.docx", Sheet]] as const).map(([kind, label, types, Icon]) => (
             <label key={kind} className={`btn cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-tyrian ${kind === "auto" ? "btn-primary" : ""} ${locked || busy ? "pointer-events-none opacity-50" : ""}`}>

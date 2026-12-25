@@ -7,6 +7,8 @@ import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
 import { joinMarks, showMarkup } from "./word.ts";
 import { readEmail } from "./email.ts";
+import { lettersOf } from "./letters.ts";
+import { readOutlook } from "./outlook.ts";
 import { DAMAGED, Refused, checkSize, sound } from "./safe.ts";
 import { accepted } from "./unpack.ts";
 import { tidy } from "./web-page.ts";
@@ -46,7 +48,7 @@ export function split(text: string, locator: string): Part[] {
 export function decode(bytes: Buffer): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("windows-1252").decode(bytes); }
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return lettersOf(bytes); }
 }
 
 const column = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
@@ -132,7 +134,7 @@ const unescape = (s: string) => s.replace(/&(?:#x([\da-f]+)|#(\d+)|(lt|gt|quot|a
 /** A web page names its character set inside itself. */
 const webText = (bytes: Buffer) => {
   const set = /<meta[^>]+charset=["']?([\w-]+)/i.exec(bytes.subarray(0, 2000).toString("latin1"))?.[1];
-  if (set && !/^utf-?(8|16)/i.test(set) && bytes[0] < 0xf0) try { return new TextDecoder(set).decode(bytes); } catch { /* an unknown name */ }
+  if (set && !/^utf-?(8|16)/i.test(set) && bytes[0] < 0xf0) try { return lettersOf(bytes, set); } catch { /* an unknown name */ }
   return decode(bytes);
 };
 /** Paragraph text from Word ("w") or PowerPoint ("a") XML. */
@@ -295,13 +297,12 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     const { html, parts: counted } = wordTables(tidy(webText(bytes)), "evidence"), parts = split(htmlText(html), "");
     return { ...none, pages: 1, parts: [...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...counted] };
   }
-  if (ext === "eml") {
-    const m = readEmail(bytes), lost = m.attachments.filter((a) => !accepted.includes(a.split(".").pop()!.toLowerCase()) && !/\.(zip|p7s|ics|vcf)$/i.test(a)), n = lost.length, body = m.text || htmlText(tidy(m.html));
+  if (ext === "eml" || ext === "msg") {
+    const m = ext === "msg" ? readOutlook(bytes) : readEmail(bytes), lost = m.attachments.filter((a) => m.missing.includes(a) || !accepted.includes(a.split(".").pop()!.toLowerCase()) && !/\.(zip|p7s|ics|vcf)$/i.test(a)), n = lost.length, body = m.text || htmlText(tidy(m.html));
     const head = [["From", m.from], ["To", m.to], ["Cc", m.cc], ["Sent", m.date], ["Subject", m.subject], ["Attachments", m.attachments.join(", ")]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n");
-    return { ...none, pages: 1, parts: split(`${head}\n\n${body}`, "email"), note: n ? `This email came with ${n === 1 ? "a file" : `${n} files`} that Cicero can’t read: ${lost.slice(0, 5).join(", ")}${n > 5 ? " and others" : ""}. If ${n === 1 ? "it matters" : "they matter"}, upload what ${n === 1 ? "it shows" : "they show"} in another form, such as a PDF.` : "" };
+    return { ...none, pages: 1, parts: split(`${head}\n\n${body}`, "email"), note: m.wordless ? "The words of this email could not be read. Save it as PDF and upload that too." : n ? `This email came with ${n === 1 ? "a file" : `${n} files`} that Cicero can’t read: ${lost.slice(0, 5).join(", ")}${n > 5 ? " and others" : ""}. If ${n === 1 ? "it matters" : "they matter"}, upload what ${n === 1 ? "it shows" : "they show"} in another form, such as a PDF.` : "" };
   }
   if (imageTypes[ext]) return { ...none, parts: [], pages: 1, scanned: [1] };
-  if (ext === "msg") throw new Refused("Outlook .msg files can’t be read. Save the email as .eml or PDF and upload it again.");
   if (ext === "doc" || ext === "xls" || ext === "ppt") throw new Refused(`Old .${ext} files can’t be read. Save it as .${ext}x and upload again.`);
   throw new Refused(`.${ext} files aren’t supported.`);
 }

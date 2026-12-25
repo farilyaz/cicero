@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import JSZip from "jszip";
 import { readEmail } from "../lib/email.ts";
+import { lettersOf } from "../lib/letters.ts";
 import { parseFile } from "../lib/parse-files.ts";
 import { fromFiles, unpack } from "../lib/unpack.ts";
 
@@ -38,7 +39,7 @@ test("an email keeps who, when and what, and its attachments are named", async (
   assert.equal(p.note, "", "the page uploads the attachment by itself");
   assert.match((await parseFile("a.eml", Buffer.from(mail.replaceAll("Q1.pdf", "call.mp4")), "auto")).note!, /came with a file that Cicero can’t read: call\.mp4/);
   assert.throws(() => readEmail(Buffer.from("just some words")), /damaged/);
-  await assert.rejects(parseFile("a.msg", Buffer.from("x"), "auto"), /Save the email as \.eml/);
+  await assert.rejects(parseFile("a.msg", Buffer.from("x"), "auto"), /damaged/);
 });
 test("a web page is read as a person sees it", async () => {
   const p = await parseFile("r.html", Buffer.from(`<!DOCTYPE html><html><head><title>T</title><style>p{color:red}</style></head><BODY><script>var a="<p>no</p>"</script><!-- secret --><h1>Access&nbsp;review</h1><div>Done by\n   Ann</div><div>Bo&rsquo;s team</div>
@@ -88,4 +89,10 @@ test("logos in a signature are not taken for evidence", async () => {
   const logo = { name: "image001.png", body: every, type: "image/png", more: "Content-ID: <image001.png@01>\r\n" };
   const r = await unpack(drop("a.eml", letter("Hi", [logo, { ...logo, name: "screenshot.png", more: "Content-ID: <other@01>\r\n" }], '<p>Hi</p><img src="cid:image001.png@01">')));
   assert.deepEqual(r.files.map((f) => f.name), ["a.eml", "screenshot.png"]);
+});
+test("letters from older versions of Windows are not lost", async () => {
+  const bytes = Buffer.concat([Buffer.from("Name,Fee\nO"), Buffer.from([0x92]), Buffer.from("Neil,"), Buffer.from([0x80]), Buffer.from("200 "), Buffer.from([0x96]), Buffer.from(" J"), Buffer.from([0xfc]), Buffer.from("rgen\n")]);
+  assert.match((await parseFile("fees.csv", bytes, "auto")).parts.map((p) => p.text).join("\n"), /O’Neil \| €200 – Jürgen/);
+  assert.match((await parseFile("a.html", Buffer.concat([Buffer.from('<meta charset="iso-8859-1"><p>It'), Buffer.from([0x92]), Buffer.from("s signed</p>")]), "auto")).parts[0].text, /It’s signed/);
+  assert.deepEqual(["windows-1250", "windows-1251", "windows-1253", "windows-1254", "windows-1257"].map((c) => lettersOf(Uint8Array.of(0x80, 0x93), c)), ["€“", "Ђ“", "€“", "€“", "€“"]);
 });

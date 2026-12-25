@@ -1,11 +1,12 @@
 /** Turns what a person drops on the page, such as a folder or a ZIP file, into single files. Runs in the browser. */
 
 import { readEmail } from "./email.ts";
+import { readOutlook } from "./outlook.ts";
 import { stem } from "./editions.ts";
 
-export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "tsv", "txt", "md", "pptx", "eml", "html", "htm", "png", "jpg", "jpeg", "webp"];
+export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "tsv", "txt", "md", "pptx", "eml", "msg", "html", "htm", "png", "jpg", "jpeg", "webp"];
 /** Types with a message of their own, which says what to save the file as. */
-const explained = ["doc", "xls", "ppt", "msg"];
+const explained = ["doc", "xls", "ppt"];
 const MOST = 300, LARGEST = 30 * 1024 * 1024, TOTAL = 500 * 1024 * 1024;
 
 type Found = { path: string; size: number; read: () => Promise<Blob>; /** Came with an email. */ attached?: boolean };
@@ -35,9 +36,9 @@ async function open(zip: Blob, at: string, depth: number, problems: string[]): P
 /** An email often only says "approved", while the file attached to it is what was approved. */
 async function attachments(f: Found): Promise<Found[]> {
   try {
-    return readEmail(new Uint8Array(await (await f.read()).arrayBuffer())).files.map(({ name, read }) => {
+    return (ext(f.path) === "msg" ? readOutlook : readEmail)(new Uint8Array(await (await f.read()).arrayBuffer())).files.map(({ name, read }) => {
       const bytes = read();
-      return { path: `${f.path.replace(/\.eml$/i, "")}/${name.replace(/[\\/]/g, "-").replace(/^[.\s-]+/, "") || "file"}`, size: bytes.length, read: async () => new Blob([bytes]), attached: true };
+      return { path: `${f.path.replace(/\.(eml|msg)$/i, "")}/${name.replace(/[\\/]/g, "-").replace(/^[.\s-]+/, "") || "file"}`, size: bytes.length, read: async () => new Blob([bytes]), attached: true };
     });
   } catch { return []; } // the server says what is wrong with the email itself
 }
@@ -46,7 +47,7 @@ async function spread(found: Found[], depth: number, problems: string[]): Promis
   const out: Found[] = [];
   for (const f of found) {
     if (litter(f.path)) continue;
-    if (ext(f.path) === "eml") {
+    if (ext(f.path) === "eml" || ext(f.path) === "msg") {
       out.push(f);
       if (f.size <= LARGEST && depth <= 2) out.push(...await spread(await attachments(f), depth + 1, problems));
       continue;
