@@ -19,6 +19,7 @@ export function sheetsIn(chunks: Chunk[]): Sheet[] {
 
 const side = z.enum(["a", "b"]);
 export const Plan = z.object({
+  pairs: z.array(z.object({ a: z.number().int(), b: z.number().int(), shared: z.string().describe("What both tables name, e.g. employees") })),
   checks: z.array(z.object({
     purpose: z.string().describe("What a failure would look like, in one sentence"),
     a: z.number().int().describe("Number of the table whose rows are listed"),
@@ -94,8 +95,8 @@ export function compare(check: Check, sheets: Sheet[], auditDate: string): strin
   const name = (s: Sheet) => `${s.file}, ${s.sheet}`;
   const lines: string[] = [];
   const list = (found: { a: Row; b?: Row }[]) => {
-    for (const f of found.slice(0, 10)) lines.push(`- Row ${f.a.n}: ${show(a, f.a)}${f.b ? ` ↔ ${b!.file} row ${f.b.n}: ${show(b!, f.b)}` : ""}`);
-    if (found.length > 10) lines.push(`- Also ${some(found.slice(10).map((f) => f.a.n), 30)}.`);
+    for (const f of found.slice(0, 25)) lines.push(`- Row ${f.a.n}: ${show(a, f.a)}${f.b ? ` ↔ ${b!.file} row ${f.b.n}: ${show(b!, f.b)}` : ""}`);
+    if (found.length > 25) lines.push(`- Also ${some(found.slice(25).map((f) => f.a.n), 30)}.`);
   };
 
   if (!b) {

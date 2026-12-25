@@ -336,14 +336,16 @@ async function compareTables(ctx: Ctx) {
     const { audit } = state;
     const r = await ask({
       name: "comparisons", schema: Plan, effort: "medium", usage: audit.run.usage, signal: ctx.signal,
-      instructions: `You plan the data checks for an audit against ${getFramework(audit.framework)!.name}. You get the outline of every table the company supplied. Software runs your checks over all rows and gives the result to the auditors. Choose up to 8 checks that experienced auditors make and that could expose a failure, or show there is none:
-- Between tables: people who left and still have an active account; staff missing from the training record; suppliers in use without an approved assessment or contract; systems or assets missing from a register they belong in. Match on a column that names the same person or thing in both.
+      instructions: `You plan the data checks for an audit against ${getFramework(audit.framework)!.name}. You get the outline of every table the company supplied. Software runs your checks over all rows and gives the result to the auditors. Choose up to 12 checks that experienced auditors make and that could expose a failure, or show there is none.
+Work in this order. First fill in pairs: every two tables that name the same people, suppliers, systems or other things. Then write at least one check for each pair, the one most likely to expose a failure. Only then add checks inside one table.
+Examples:
+- Between tables: people who left and still have an active account; staff missing from the training record; suppliers in use without an approved assessment or contract; systems or assets missing from a register they belong in. Match on a column that names the same person or thing in both. When you look for people missing from a record, leave out those the tables show had already left, if there is a column for it.
 - Inside one table: rows where two columns contradict each other or leave work undone, such as an incident opened but never closed, a review date before the audit date with no completion date, or a high risk without an owner.
 Rules: use only column names and values exactly as given. A single blank column, a repeated value or an old date is already counted, so do not repeat that alone. Do not force a check: if nothing sensible can be compared, return none. ${DATA_RULE.replaceAll("<source>", "<table>")}`,
       input: `Audit date: ${auditDay(audit)}\n\n${outline(sheets)}`.slice(0, 120_000),
     });
     const passages = state.documents.flatMap((d) => d.steering ?? []), seen = new Set<string>();
-    for (const c of r.checks.slice(0, 8)) {
+    for (const c of r.checks.slice(0, 12)) {
       const text = compare(c, sheets, auditDay(audit));
       if (!text || seen.has(text)) continue;
       seen.add(text);

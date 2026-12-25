@@ -24,7 +24,7 @@ function judge(input, state) {
 
 function structured(name, input, state) {
   if (name === "judgement") return judge(input, state);
-  if (name === "comparisons") return state.plan ?? { checks: [] };
+  if (name === "comparisons") return { pairs: [], checks: [], ...state.plan };
   if (name === "reading") {
     const policy = input.includes("employs 84 people");
     return { type: policy ? "Security policy" : "Company record", summary: "A document supplied for the audit.", facts: { address: policy ? "14 Weir Street, Leeds LS1 4AB" : null, employees: policy ? "84" : null, users: null, servers: null, workstations: null, email: null, phone: null, representative: policy ? "Tomas Reyl" : null, scope: policy ? "design, development, hosting and support of the Larkfield Insights platform" : input.includes("restore test") ? "Database backup and recovery" : null, exclusions: policy ? "8.30 Outsourced development" : null, brief: null }, steering: [] };
