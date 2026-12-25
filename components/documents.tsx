@@ -54,7 +54,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
         <p className="font-medium">{queue.length ? `${sent === null ? "Reading" : `Uploading ${sent}% of`} ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop policies, records and question sheets here"}</p>
         <p className="mt-1 text-sm text-soft">PDF, Word, Excel, CSV, PowerPoint, text and scanned images, up to 30 MB each. Cicero keeps the text, not the files.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
-          {([["auto", "Upload files", accept, Upload], ["questionnaire", "Upload question sheet", ".xlsx,.xlsm,.csv", Sheet]] as const).map(([kind, label, types, Icon]) => (
+          {([["auto", "Upload files", accept, Upload], ["questionnaire", "Upload question sheet", ".xlsx,.xlsm,.csv,.docx", Sheet]] as const).map(([kind, label, types, Icon]) => (
             <label key={kind} className={`btn cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-tyrian ${kind === "auto" ? "btn-primary" : ""} ${locked || queue.length ? "pointer-events-none opacity-50" : ""}`}>
               <Icon className="size-4" />{label}<input type="file" multiple accept={types} disabled={locked || !!queue.length} className="sr-only" onChange={pick(kind)} />
             </label>

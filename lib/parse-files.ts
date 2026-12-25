@@ -5,7 +5,8 @@ import { extractTextItems, getDocumentProxy } from "unpdf";
 import { joinTables, tableParts, type Block } from "./joined-tables.ts";
 import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
-import { blocksOf, findQuestions, type ParsedQuestion } from "./workbooks.ts";
+import { joinMarks, showMarkup } from "./word.ts";
+import { blocksOf, findQuestions, questionsIn, type ParsedQuestion } from "./workbooks.ts";
 
 export type Part = {
   locator: string; text: string;
@@ -19,6 +20,7 @@ export const imageTypes: Record<string, string> = { png: "image/png", jpg: "imag
 export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "txt", "md", "pptx", ...Object.keys(imageTypes)];
 export const extOf = (name: string) => name.split(".").pop()!.toLowerCase();
 
+type Kind = "auto" | "evidence" | "questionnaire";
 const MAX = 1800;
 
 /** Splits text at paragraph, then line, then sentence breaks so quotes stay intact. */
@@ -112,11 +114,12 @@ const xmlText = (xml: string, ns: "w" | "a") => xml.split(`</${ns}:p>`).map((p) 
   unescape([...p.matchAll(new RegExp(`<${ns}:t(?: [^>]*)?>([^<]*)</${ns}:t>|<${ns}:(?:tab|br)(?: [^>]*)?/>`, "g"))].map((m) => m[1] ?? " ").join(""))).filter((l) => l.trim()).join("\n");
 
 /** Table rows stay on one line, so a cell keeps its row's meaning. */
-const htmlText = (html: string) => unescape(html
+const ticks = (html: string) => html.replace(/<input type="checkbox"([^>]*)>/g, (_, a: string) => (/checked/.test(a.replace("checkbox", "")) ? "[ticked] " : "[not ticked] "));
+const htmlText = (html: string) => joinMarks(unescape(ticks(html)
   .replace(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g, (_, cell: string) => `${cell.replace(/<\/(p|li|h\d)>|<br ?\/>/g, " ").replace(/<[^>]+>/g, "").trim()} | `)
-  .replace(/( \| )?<\/tr>/g, "\n").replace(/<\/(p|li|h\d|table)>/g, "\n\n").replace(/<br ?\/>/g, "\n").replace(/<[^>]+>/g, ""));
+  .replace(/( \| )?<\/tr>/g, "\n").replace(/<\/(p|li|h\d|table)>/g, "\n\n").replace(/<br ?\/>/g, "\n").replace(/<[^>]+>/g, "")));
 
-const cellHtml = (html: string) => unescape(html.replace(/<\/(p|li|h\d)>|<br ?\/>/g, " ").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+const cellHtml = (html: string) => joinMarks(unescape(ticks(html).replace(/<\/(p|li|h\d)>|<br ?\/>/g, " ").replace(/<[^>]+>/g, ""))).replace(/\s+/g, " ").trim();
 
 /** The cells of one HTML table. A cell merged downwards holds for each row it covers; one merged sideways is a single value. */
 function gridOf(table: string): Row[] {
@@ -140,13 +143,15 @@ function gridOf(table: string): Row[] {
 }
 
 /** Takes the registers out of a Word file, so their rows can be counted and compared like a spreadsheet's. */
-function wordTables(html: string): { html: string; parts: Part[] } {
-  const parts: Part[] = [];
+function wordTables(html: string, kind: Kind): { html: string; parts: Part[]; questions: ParsedQuestion[] } {
+  const parts: Part[] = [], questions: ParsedQuestion[] = [];
   let no = 0;
   const pattern = /<table[^>]*>((?:(?!<table)[\s\S])*?)<\/table>/g, grids = [...html.matchAll(pattern)].map((m) => gridOf(m[1])), tables = findTables(grids);
   const shown = html.replace(pattern, (whole) => {
     const grid = grids[no], table = tables[no];
     no++;
+    const asked = kind === "evidence" ? null : questionsIn(grid, `table ${no}`);
+    if (asked && asked.questions.length && (kind === "questionnaire" || (asked.answerable && isAsking(asked.questions)))) { questions.push(...asked.questions); return ""; }
     // Policies often open with a two-column box of details, such as owner and version. That is not a register.
     if (!table || table.head.filter(Boolean).length < 3) return whole;
     const cells = table.rows.map((r): [number, string[]] => [r.n, r.cells]);
@@ -156,7 +161,7 @@ function wordTables(html: string): { html: string; parts: Part[] } {
     // Titles and footnotes keep their own words, without blanks added.
     return `<table>${grid.map((r) => (known.has(r.n) ? row(r.cells) : `<tr>${r.cells.filter(Boolean).map((c) => `<td>${c.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</td>`).join("")}</tr>`)).join("")}</table>`;
   });
-  return { html: shown, parts };
+  return { html: shown, parts, questions };
 }
 
 /** Takes the tables out of a slide. Each row becomes one line of text, with its empty cells marked. */
@@ -177,6 +182,11 @@ function slideTables(xml: string, page: number): { xml: string; blocks: Block[] 
   return { xml: shown, blocks };
 }
 
+/** A sheet counts as a questionnaire only if its rows read like questions. */
+const isAsking = (questions: ParsedQuestion[]) => questions.filter((q) => /\?\s*$|^(is|are|do|does|has|have|how|what|describe|provide|please|list)\b/i.test(q.question)).length >= questions.length / 2;
+/** Only answered rows count as evidence: a question on its own proves nothing. */
+const answered = (questions: ParsedQuestion[]) => questions.filter((q) => q.given).flatMap((q) => split(`Question: ${q.question}\nCompany's own answer: ${q.given}`, `${q.sheet}, row ${q.row}`));
+
 /** Turns a library's complaint into something a person can act on. */
 export async function parseFile(...args: Parameters<typeof read>): ReturnType<typeof read> {
   try { return await read(...args); } catch (e) {
@@ -187,25 +197,18 @@ export async function parseFile(...args: Parameters<typeof read>): ReturnType<ty
   }
 }
 
-async function read(name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire"): Promise<Parsed & { kind: "evidence" | "questionnaire" }> {
+async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & { kind: "evidence" | "questionnaire" }> {
   const ext = extOf(name);
   const none = { questions: [], scanned: [], kind: "evidence" as const };
 
   if (ext === "xlsx" || ext === "xlsm" || ext === "csv") {
     const wb = await loadWorkbook(bytes, ext);
     const questions = kind === "evidence" ? [] : findQuestions(wb);
-    // A sheet counts as a questionnaire only if its rows read like questions.
-    const asks = questions.filter((q) => /\?\s*$|^(is|are|do|does|has|have|how|what|describe|provide|please|list)\b/i.test(q.question)).length;
-    if (questions.length && (kind === "questionnaire" || asks >= questions.length / 2)) {
-      // Only answered rows count as evidence: a question on its own proves nothing.
-      const parts = questions.filter((q) => q.given).flatMap((q) =>
-        split(`Question: ${q.question}\nCompany's own answer: ${q.given}`, `${q.sheet}, row ${q.row}`));
-      return { parts, pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
-    }
+    if (questions.length && (kind === "questionnaire" || isAsking(questions))) return { parts: answered(questions), pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
     if (kind === "questionnaire") throw new Error("No question column found. Give the column a heading such as “Question” or “Requirement”.");
     return { ...none, parts: sheetParts(wb), pages: wb.worksheets.length };
   }
-  if (kind === "questionnaire") throw new Error("Question sheets must be .xlsx or .csv files.");
+  if (kind === "questionnaire" && ext !== "docx") throw new Error("Question sheets must be Excel, CSV or Word (.docx) files.");
 
   if (ext === "pdf") {
     const pdf = await getDocumentProxy(new Uint8Array(bytes));
@@ -218,14 +221,15 @@ async function read(name: string, bytes: Buffer, kind: "auto" | "evidence" | "qu
       split(tally(table), `table on page ${from}${to > from ? `–${to}` : ""}, ${COUNTED}`).map((p, i): Part => (i ? p : { ...p, head: table.head, cells: table.rows.map((r) => [r.n, r.cells]) })))), pages: totalPages, scanned, unsure };
   }
   if (ext === "docx") {
-    const { value } = await mammoth.convertToHtml({ buffer: bytes }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
+    const zip = await JSZip.loadAsync(bytes), { changed } = await showMarkup(zip);
+    const { value } = await mammoth.convertToHtml({ buffer: await zip.generateAsync({ type: "nodebuffer" }) }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
     // Versions and approvals often sit only in the header or footer.
-    const zip = await JSZip.loadAsync(bytes);
     const edges = await Promise.all(Object.keys(zip.files).filter((f) => /^word\/(header|footer)\d*\.xml$/.test(f)).sort().map(async (f) => xmlText(await zip.file(f)!.async("string"), "w")));
-    const tables = wordTables(value), parts = split(htmlText(tables.html), "");
+    const { html, parts: counted, questions } = wordTables(value, kind), parts = split(htmlText(html), "");
+    if (kind === "questionnaire" && !questions.length) throw new Error("No table of questions found. Put the questions in a table with a heading such as “Question” or “Requirement”.");
     return {
-      ...none, pages: 1,
-      parts: [...split([...new Set(edges.filter((e) => /\p{L}{3}/u.test(e)))].join("\n"), "header and footer"), ...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...tables.parts],
+      ...none, pages: 1, questions, kind: questions.length ? "questionnaire" : "evidence",
+      parts: [...split(changed, "tracked changes"), ...split([...new Set(edges.filter((e) => /\p{L}{3}/u.test(e)))].join("\n"), "header and footer"), ...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...counted, ...answered(questions)],
     };
   }
   if (ext === "pptx") {

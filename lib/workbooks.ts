@@ -149,45 +149,50 @@ const isRefHead = /^(ref(erence)?|id|no\.?|s\.? ?no\.?|sr\.? ?no\.?|#|clause|con
 const isChoice = /^(yes|no|y|n|n\/?a|not applicable|partial(ly)?( (met|compliant|implemented|in place))?|(not |non-?\s?)?(compliant|conform(s|ing)?|met|implemented|in place)|(not )?ok)$/i;
 const isMark = /^(x|✓|✔|✅|☑|☒|√|●|•|■|y|yes|true|1)$/i;
 
-/** Finds the header row by its wording, so no model is needed to read a question sheet. */
-export function findQuestions(wb: ExcelJS.Workbook): ParsedQuestion[] {
+/** Finds the header row by its wording, so no model is needed to read a question sheet. `skip` and `notes` tell more about a row of a workbook. */
+export function questionsIn(rows: Row[], sheet: string, skip?: (n: number, col: number) => boolean, notes?: (n: number) => string[]): { questions: ParsedQuestion[]; /** The sheet has a place for answers. */ answerable: boolean } {
   const out: ParsedQuestion[] = [];
-  for (const ws of wb.worksheets) {
-    // Hidden sheets hold the lists behind drop-down menus.
-    if (ws.state && ws.state !== "visible") continue;
-    const rows = rowsOf(ws);
-    let head: { at: number; q: number; ref: number | null; answers: number[]; choices: number[] } | null = null;
-    for (let i = 0; i < Math.min(20, rows.length) && !head; i++) {
-      let q: number | null = null, ref: number | null = null, count = 0;
-      const answers: number[] = [], choices: number[] = [];
-      rows[i].cells.forEach((t, col) => {
-        if (!t || t.length > 60) return;
-        count++;
-        if (ref == null && isRefHead.test(t)) ref = col;
-        else if (isChoice.test(t.split(": ").at(-1)!)) choices.push(col);
-        else if (isAnswerHead.test(t)) answers.push(col);
-        else if (isQuestionHead.test(t) && (q == null || /question/i.test(t))) q = col;
-      });
-      if (q != null && count >= 2) head = { at: i, q, ref, answers, choices: choices.length >= 2 ? choices : [] };
-    }
-    if (!head) continue;
-    const { q, ref, answers, choices } = head, names = rows[head.at].cells, last = (c: number) => names[c].split(": ").at(-1)!;
-    for (const { n, cells } of rows.slice(head.at + 1)) {
-      const question = cells[q] ?? "", cell = ws.getRow(n).getCell(q + 1);
-      // Section names are short too, but they do not ask anything. A heading row can come again further down.
-      if ((question.length < 8 && !question.endsWith("?")) || question === names[q]) continue;
-      if (cell.isMerged && cell.master.address !== cell.address) continue;
-      const ticked = choices.filter((c) => isMark.test(cells[c] ?? "") || (cells[c] ?? "").toLowerCase() === last(c).toLowerCase()).map(last);
-      const written = answers.filter((c) => cells[c]);
-      // What someone wrote in a tick column, such as "from May", is part of the answer too.
-      const aside = choices.filter((c) => cells[c] && !isMark.test(cells[c]) && !/^(✗|false|0|-)$/i.test(cells[c]) && cells[c].toLowerCase() !== last(c).toLowerCase());
-      const notes: string[] = [];
-      ws.getRow(n).eachCell((c) => { const text = c.isMerged && c.master.address !== c.address ? "" : comment(c); if (text) notes.push(`Comment on the cell: ${text}`); });
-      out.push({
-        sheet: ws.name, row: n, question, ref: ref == null ? "" : cells[ref] ?? "",
-        given: [ticked.join(" and "), ...aside.map((c) => `${last(c)}: ${cells[c]}`), ...written.map((c, i) => (i ? `${names[c]}: ${cells[c]}` : cells[c])), ...notes].filter(Boolean).join(". "),
-      });
-    }
+  let head: { at: number; q: number; ref: number | null; answers: number[]; choices: number[] } | null = null;
+  for (let i = 0; i < Math.min(20, rows.length) && !head; i++) {
+    let q: number | null = null, ref: number | null = null, count = 0;
+    const answers: number[] = [], choices: number[] = [];
+    rows[i].cells.forEach((t, col) => {
+      if (!t || t.length > 60) return;
+      count++;
+      if (ref == null && isRefHead.test(t)) ref = col;
+      else if (isChoice.test(t.split(": ").at(-1)!)) choices.push(col);
+      else if (isAnswerHead.test(t)) answers.push(col);
+      else if (isQuestionHead.test(t) && (q == null || /question/i.test(t))) q = col;
+    });
+    if (q != null && count >= 2) head = { at: i, q, ref, answers, choices: choices.length >= 2 ? choices : [] };
   }
-  return out;
+  if (!head) return { questions: [], answerable: false };
+  const { q, ref, answers, choices } = head, names = rows[head.at].cells, last = (c: number) => names[c].split(": ").at(-1)!;
+  for (const { n, cells } of rows.slice(head.at + 1)) {
+    const question = cells[q] ?? "";
+    // Section names are short too, but they do not ask anything. A heading row can come again further down.
+    if ((question.length < 8 && !question.endsWith("?")) || question === names[q] || skip?.(n, q)) continue;
+    // Forms made in Word hold boxes to tick. One that is not ticked is no answer.
+    const cell = (c: number) => (cells[c] ?? "").replace(/^\[ticked\]$/, "✓").replace(/^\[not ticked\]$/, "");
+    const ticked = choices.filter((c) => isMark.test(cell(c)) || cell(c).toLowerCase() === last(c).toLowerCase()).map(last);
+    const written = answers.filter(cell);
+    // What someone wrote in a tick column, such as "from May", is part of the answer too.
+    const aside = choices.filter((c) => cell(c) && !isMark.test(cell(c)) && !/^(✗|false|0|-)$/i.test(cell(c)) && cell(c).toLowerCase() !== last(c).toLowerCase());
+    out.push({
+      sheet, row: n, question, ref: ref == null ? "" : cells[ref] ?? "",
+      given: [ticked.join(" and "), ...aside.map((c) => `${last(c)}: ${cell(c)}`), ...written.map((c, i) => (i ? `${names[c]}: ${cell(c)}` : cell(c))), ...(notes?.(n) ?? [])].filter(Boolean).join(". "),
+    });
+  }
+  return { questions: out, answerable: answers.length + choices.length > 0 };
 }
+
+export const findQuestions = (wb: ExcelJS.Workbook): ParsedQuestion[] => wb.worksheets.flatMap((ws) => {
+  // Hidden sheets hold the lists behind drop-down menus.
+  if (ws.state && ws.state !== "visible") return [];
+  const covered = (c: ExcelJS.Cell) => c.isMerged && c.master.address !== c.address;
+  return questionsIn(rowsOf(ws), ws.name, (n, col) => covered(ws.getRow(n).getCell(col + 1)), (n) => {
+    const notes: string[] = [];
+    ws.getRow(n).eachCell((c) => { const text = covered(c) ? "" : comment(c); if (text) notes.push(`Comment on the cell: ${text}`); });
+    return notes;
+  }).questions;
+});
