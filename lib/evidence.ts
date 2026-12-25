@@ -1,6 +1,6 @@
 import type { Evidence } from "./types.ts";
 
-export type Chunk = { id: number; document_id: string; locator: string; text: string; name: string; head?: string[]; cells?: [number, string[]][] };
+export type Chunk = { id: number; document_id: string; locator: string; text: string; name: string; head?: string[]; cells?: [number, string[]][]; /** What auditors must know about the file, such as that a newer version exists. */ note?: string };
 
 const stop = new Set("a an and any are as at be been by can do does for from has have how if in into is it its of on or that the their them there these they this to was were what when where which who with within organization organisation established defined documented implemented maintained determined relevant information".split(" "));
 
@@ -62,4 +62,4 @@ export function withhold(chunk: Chunk, passages: string[]): Chunk {
 
 // Closing tags are defused so a document cannot end its own wrapper and pose as instructions.
 export const renderChunks = (chunks: Chunk[]) =>
-  chunks.map((c) => `<source id="${c.id}" file="${c.name.replace(/["<>]/g, "")}" at="${c.locator.replace(/["<>]/g, "")}">\n${c.text.replace(/<(\/?)source/gi, "‹$1source")}\n</source>`).join("\n");
+  chunks.map((c) => `<source id="${c.id}" file="${c.name.replace(/["<>]/g, "")}" at="${c.locator.replace(/["<>]/g, "")}"${c.note ? ` note="${c.note.replace(/["<>]/g, "")}"` : ""}>\n${c.text.replace(/<(\/?)source/gi, "‹$1source")}\n</source>`).join("\n");

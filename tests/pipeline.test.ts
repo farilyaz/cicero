@@ -495,3 +495,24 @@ test("custom audits, wrapping, search and bad files", async () => {
   assert.equal(storage.strongTag('W/"abc"'), '"abc"');
   await assert.rejects(store.load("../../etc"), /no longer exists/);
 });
+
+test("auditors are told which version of a policy is in force", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Versions Ltd" });
+  const rules = "Access is granted on the principle of least privilege after approval by the line manager and the system owner. User access rights for all production systems must be reviewed by the system owner and the result must be recorded.";
+  await add(id, "Access Policy v1.md", `Access Policy\nVersion 1.0, approved 3 February 2024\nLarkfield employs 84 people.\n${rules}\nPasswords have six characters.`);
+  await add(id, "Access Policy v2.md", `Access Policy\nVersion 2.0, approved 3 February 2026\n${rules}\nPasswords have fourteen characters.`);
+  const shown = store.detail(await state(id)).documents;
+  assert.deepEqual(shown.map((d) => d.standing), [{ kind: "older", of: "Access Policy v2.md" }, undefined]);
+  assert.ok(shown.every((d) => !("edition" in d)), "the wording sample stays on the server");
+  const from = mock.state.bodies.length;
+  await agents.startAudit(id);
+  await agents.runSlice(id);
+  const s = await state(id);
+  assert.equal(s.audit.run.error, "");
+  const told = (mock.state.bodies.slice(from) as { shared: string; text?: { format: { name: string } } }[]).find((x) => x.text?.format.name === "judgement")!.shared;
+  assert.match(told, /file="Access Policy v1\.md"[^>]* note="Older version, not in force"/);
+  assert.doesNotMatch(told, /file="Access Policy v2\.md"[^>]* note=/);
+  assert.equal(s.audit.profile.employees, "", "a replaced document does not fill in company details");
+  await store.removeDocument(id, s.documents[1].id);
+  assert.equal(store.detail(await state(id)).documents[0].standing, undefined, "the only version left is the one in force");
+});

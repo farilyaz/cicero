@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { editionOf, standings } from "../lib/editions.ts";
+
+const body = `Access is granted on the principle of least privilege after approval by the line manager and the system owner.
+User access rights for all production systems must be reviewed every quarter by the system owner and the result recorded.
+Multi-factor authentication is mandatory for all staff and for all administrator accounts without exception.
+Access must be removed within 24 hours of a person leaving the company or moving to another role.`;
+const file = (name: string, text: string, kind = "evidence") => ({ id: name, name, kind, edition: editionOf([{ locator: "part 1 of 1", text }]) });
+const told = (...files: ReturnType<typeof file>[]) => Object.fromEntries([...standings(files)].map(([id, s]) => [id, `${s.kind}: ${s.of}`]));
+const policy = (head: string, text = body) => `Access Control Policy\n${head}\n\n${text}`;
+
+test("the higher version number is in force, whatever the files are called", () => {
+  const a = file("policy.docx", policy("Version 1.9, approved 3 February 2025", body.replace("24 hours", "5 days"))), b = file("ACP final.docx", policy("Version 1.10, approved 4 March 2026"));
+  assert.deepEqual(told(a, b), { "policy.docx": "older: ACP final.docx" });
+  assert.deepEqual(told(b, a), { "policy.docx": "older: ACP final.docx" });
+});
+test("three versions all point to the newest", () => {
+  const v = (n: number) => file(`Access Control Policy v${n}.pdf`, policy(`Version ${n}.0`));
+  assert.deepEqual(told(v(2), v(3), v(1)), { "Access Control Policy v2.pdf": "older: Access Control Policy v3.pdf", "Access Control Policy v1.pdf": "older: Access Control Policy v3.pdf" });
+});
+test("a draft is not in force, even when it is newer", () => {
+  assert.deepEqual(told(file("ACP v2.docx", policy("Version 2.0, approved 3 February 2026")), file("ACP v3.docx", policy("Version 3.0 DRAFT"))), { "ACP v3.docx": "draft: ACP v2.docx" });
+});
+test("dates decide when there are no version numbers", () => {
+  assert.deepEqual(told(file("Access policy old.docx", policy("Approved: 3 February 2024. Next review: 3 February 2027")), file("Access policy.docx", policy("Approved: 1 June 2025. Next review: 1 June 2026"))), { "Access policy old.docx": "older: Access policy.docx" });
+});
+test("when the files do not say which is newer, neither is chosen", () => {
+  const r = told(file("Access policy.docx", policy("")), file("Access policy (2).docx", policy("", body.replace("24 hours", "5 days"))));
+  assert.deepEqual(Object.values(r).map((x) => x.split(":")[0]), ["unsure", "unsure"]);
+});
+test("the text and the file name disagreeing leaves it open", () => {
+  const r = told(file("ACP v3.docx", policy("Version 1.0")), file("ACP v2.docx", policy("Version 2.0")));
+  assert.deepEqual(Object.values(r).map((x) => x.split(":")[0]), ["unsure", "unsure"]);
+});
+test("records of the same kind are not versions of each other", () => {
+  const minutes = (d: string) => `Access Review Record\nDate: ${d}\nVersion 1.0\n${body}`;
+  assert.deepEqual(told(file("Access review Q1 2026.docx", minutes("3 February 2026")), file("Access review Q2 2026.docx", minutes("4 May 2026"))), {});
+  assert.deepEqual(told(file("Leaver form Smith.docx", policy("Version 2.0")), file("Leaver form Jones.docx", policy("Version 2.0"))), {});
+  assert.deepEqual(told(file("Backup report 1.pdf", `Backup report\n${body}`), file("Backup report 2.pdf", `Backup report\n${body}`)), {});
+});
+test("different documents with different numbers are left alone", () => {
+  const other = "Backups run every night and are kept for thirty days in a second region. A restore is tested every six months by the operations team, who record how long it took and whether all data came back.";
+  assert.deepEqual(told(file("Access Control Policy v2.docx", policy("Version 2.0")), file("Backup Policy v1.docx", `Backup Policy\nVersion 1.0\n${other}`)), {});
+  assert.deepEqual(told(file("Q v1.xlsx", policy("Version 1.0"), "questionnaire"), file("Q v2.xlsx", policy("Version 2.0"), "questionnaire")), {});
+});

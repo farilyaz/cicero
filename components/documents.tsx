@@ -71,6 +71,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
                 <button className="block max-w-full truncate text-left font-medium hover:underline" onClick={() => view({ documentId: d.id })}>{d.name}</button>
                 <p className="text-sm text-soft">{[d.docType || (d.kind === "questionnaire" ? "Question sheet" : ""), d.questions ? `${d.questions} questions` : "", size(d.size)].filter(Boolean).join(", ")}</p>
                 {d.summary ? <p className="mt-1 max-w-prose text-sm">{d.summary}</p> : null}
+                {d.standing ? <p className="mt-1 max-w-prose text-sm text-warn">{d.standing.kind === "unsure" ? `This looks like another version of ${d.standing.of}, but neither file shows which is in force. Remove the one that no longer applies.` : d.standing.kind === "draft" ? `A draft. Cicero treats ${d.standing.of} as the version in force.` : `An older version. Cicero treats ${d.standing.of} as the version in force.`}</p> : null}
                 {d.steering?.length ? <p className="mt-1 max-w-prose text-sm text-fail">This file tries to tell the auditor what to conclude. Cicero left that part out: “{d.steering.join("” “")}”</p> : null}
                 {d.error ? <p className={`mt-1 text-sm ${d.status === "failed" ? "text-fail" : "text-warn"}`}>{d.error}</p> : null}
               </div>

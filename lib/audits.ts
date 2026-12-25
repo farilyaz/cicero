@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import type { Chunk } from "./evidence.ts";
+import { editionOf, standings } from "./editions.ts";
 import { getFramework, type Requirement } from "./frameworks/index.ts";
 import { UserError } from "./llm.ts";
 import { parseFile, type Part } from "./parse-files.ts";
@@ -74,7 +75,8 @@ export const syncIndex = (s: State) => update<AuditListItem[]>(INDEX, [], (list)
 export const listAudits = async () => (await readJson<AuditListItem[]>(INDEX))?.data ?? [];
 
 export function detail(s: State): AuditDetail {
-  return { audit: { ...s.audit, logos: { body: !!s.logos.body, company: !!s.logos.company } }, findings: s.findings, documents: s.documents, questions: s.questions, activity: s.activity };
+  const old = standings(s.documents);
+  return { audit: { ...s.audit, logos: { body: !!s.logos.body, company: !!s.logos.company } }, findings: s.findings, documents: s.documents.map(({ edition: _, ...d }) => ({ ...d, standing: old.get(d.id) })), questions: s.questions, activity: s.activity };
 }
 export const getDetail = async (id: string) => detail((await load(id)).data);
 
@@ -201,6 +203,7 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
       missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "",
       unsure.length ? `A table on ${place} ${unsure.slice(0, 12).join(", ")}${unsure.length > 12 ? " and others" : ""} was read as plain text, because its rows could not be told apart for certain. To have every row checked, upload it as an Excel file.` : "",
     ].filter(Boolean).join(" ") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
+    edition: parsed.kind === "evidence" && parts.length ? editionOf(parts) : undefined,
   };
   // Each part is numbered within its file.
   if (parts.length > COMPARISONS) throw new UserError("This file holds more text than Cicero can read. Split it into smaller files.");

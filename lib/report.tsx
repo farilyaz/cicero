@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Fragment, type ComponentProps, type ReactNode } from "react";
 import { Document, Font, Image, Page, Path, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
+import { standings } from "./editions.ts";
 import type { State } from "./audits.ts";
 import { getFramework } from "./frameworks/index.ts";
 import { closingTopics, countVerdicts, failures, openingTopics, outcomeOf, outcomes, verdicts, type Attendee, type Finding, type Outcome, type Verdict } from "./types.ts";
@@ -113,6 +114,7 @@ const Todo = ({ f }: { f: Finding }) => (
 );
 
 export async function renderReport({ audit, findings, documents, logos }: State): Promise<Buffer> {
+  const old = standings(documents);
   const fw = getFramework(audit.framework)!;
   const p = audit.profile;
   const standard = fw.kind === "iso" ? `${fw.name.replace("ISO/IEC", "ISO")} (${fw.system})` : fw.name;
@@ -284,7 +286,7 @@ export async function renderReport({ audit, findings, documents, logos }: State)
         <Text style={s.h2} minPresenceAhead={60}>Documents reviewed</Text>
         <View>
           <View style={s.head} fixed><Cell><Text style={s.b}>File</Text></Cell><Cell><Text style={s.b}>Type</Text></Cell></View>
-          {documents.filter((d) => d.status === "ready").map((d) => <View key={d.id} style={s.row} wrap={false}><Cell>{t(d.name)}</Cell><Cell>{t(d.docType || (d.kind === "questionnaire" ? "Questionnaire" : "Not classified"))}</Cell></View>)}
+          {documents.filter((d) => d.status === "ready").map((d) => <View key={d.id} style={s.row} wrap={false}><Cell>{t(d.name)}</Cell><Cell>{t((d.docType || (d.kind === "questionnaire" ? "Questionnaire" : "Not classified")) + ({ older: " (older version, not in force)", draft: " (draft, not in force)", unsure: " (version in force not clear)", "": "" })[old.get(d.id)?.kind ?? ""])}</Cell></View>)}
         </View>
       </Page>
 

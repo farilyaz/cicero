@@ -1,0 +1,104 @@
+/**
+ * Finds old and new versions of one document. An outdated policy looks just as true as the one in force, so auditors and
+ * people must be told. Two monthly records also look alike, though neither replaces the other. That is why a likeness is
+ * never enough: the files must say themselves, in their text or name, that they are different versions.
+ */
+
+export type Edition = { /** What the document calls itself. */ title: string; version: string; /** The latest date of approval or issue that it states. */ date: string; draft: boolean; /** A small sample of its wording. */ sample: number[] };
+export type Standing = { kind: "older" | "draft" | "unsure"; /** The version in force, or the likely twin when it is not clear. */ of: string };
+type File = { id: string; name: string; kind: string; edition?: Edition };
+
+const SAMPLE = 64;
+const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h ^ (h >>> 15)) >>> 0;
+}
+
+/** The lowest hashes of all runs of four words. Two texts share as many of these as they share wording. */
+function sampleOf(text: string): number[] {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [], all = new Set<number>();
+  for (let i = 0; i + 4 <= words.length; i++) all.add(hash(words.slice(i, i + 4).join(" ")));
+  return [...all].sort((a, b) => a - b).slice(0, SAMPLE);
+}
+export function likeness(a: number[], b: number[]): number {
+  const both = [...new Set([...a, ...b])].sort((x, y) => x - y).slice(0, Math.min(SAMPLE, Math.max(a.length, b.length))), A = new Set(a), B = new Set(b);
+  return both.length < 5 ? 0 : both.filter((h) => A.has(h) && B.has(h)).length / both.length;
+}
+
+function datesIn(text: string): string[] {
+  const out: string[] = [], add = (y: string, m: number, d: string) => { if (m >= 1 && m <= 12 && +d >= 1 && +d <= 31) out.push(`${y}-${String(m).padStart(2, "0")}-${d.padStart(2, "0")}`); };
+  for (const m of text.matchAll(/\b(\d{4})-(\d\d)-(\d\d)\b/g)) add(m[1], +m[2], m[3]);
+  for (const m of text.matchAll(/\b(\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*\.?,? (\d{4})\b/gi)) add(m[3], months.indexOf(m[2].toLowerCase()) + 1, m[1]);
+  for (const m of text.matchAll(/\b([a-z]{3})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})\b/gi)) add(m[3], months.indexOf(m[1].toLowerCase()) + 1, m[2]);
+  // 03/04/2026 may be March or April, so it is only read when it can mean one thing.
+  for (const m of text.matchAll(/\b(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b/g)) { if (+m[1] > 12 || m[1] === m[2]) add(m[3], +m[2], m[1]); else if (+m[2] > 12) add(m[3], +m[1], m[2]); }
+  return out;
+}
+
+const MARK = /\b(?:version|ver|rev(?:ision)?|issue)[\s.:_-]*\d+(?:\.\d+)*\b|\bv[\s.]?\d+(?:\.\d+)*\b|\((?:\d{1,2}|copy)\)|\b(?:draft|final|approved|signed|superseded|obsolete|archived?|old|new|latest|current|updated|copy|clean|tracked)\b/gi;
+const bare = (s: string) => s.replace(/[_]+/g, " ").replace(/(\d)\.(?=\d)/g, "$1\u0000").replace(/\u0000/g, ".").replace(MARK, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const stem = (name: string) => bare(name.replace(/\.\w+$/, ""));
+const numberIn = (s: string) => /\b(?:version|ver|rev(?:ision)?|issue)(?: (?:no|number))?[\s.:|_-]*(\d{1,3}(?:\.\d+)*)\b|\bv[\s.]?(\d{1,3}(?:\.\d+)*)\b/i.exec(s.replace(/_/g, " "))?.slice(1).find(Boolean) ?? "";
+
+export function editionOf(parts: { locator: string; text: string }[]): Edition {
+  const body = parts.filter((p) => p.locator !== "tracked changes" && p.locator !== "header and footer"), edge = parts.find((p) => p.locator === "header and footer")?.text ?? "";
+  const start = (body[0]?.text ?? "").slice(0, 1200), top = `${start}\n${edge}`;
+  const title = start.split("\n").map((l) => l.replace(/^[#\s\d.•]+/, "").trim()).find((l) => /\p{L}{3}/u.test(l)) ?? "";
+  // The next review lies ahead, and says nothing about the age of this version.
+  const stated = top.split(/\n|(?<=[.;|]) /).filter((l) => /approv|effective|issued|issue date|revis|updated|publish|version|\bdate\b|dated/i.test(l) && !/next|expir|due/i.test(l)).flatMap(datesIn).sort();
+  return {
+    title: title.length <= 120 ? title : "", version: numberIn(top), date: stated.at(-1) ?? "",
+    draft: /^\W*draft\b|\bstatus\W{1,4}draft\b|\bdraft\W{1,3}(?:not|for|version|v\d)|\b(?:version|v)\W?[\d.]+\W{1,3}draft\b/im.test(top), sample: sampleOf(body.map((p) => p.text).join("\n")),
+  };
+}
+
+const older = (a: string, b: string) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return 0; };
+
+/** Below zero when `a` came before `b`, and null when the files do not say. */
+function order(a: File, b: File): number | null {
+  const said = a.edition!.version && b.edition!.version ? older(a.edition!.version, b.edition!.version) : 0;
+  const named = numberIn(a.name) && numberIn(b.name) ? older(numberIn(a.name), numberIn(b.name)) : 0;
+  // The text and the file name disagree.
+  if (said && named && said > 0 !== named > 0) return null;
+  if (said || named) return said || named;
+  const [x, y] = [a.edition!.date, b.edition!.date];
+  return x && y && x !== y ? (x < y ? -1 : 1) : null;
+}
+
+const isDraft = (f: File) => f.edition!.draft || /(?:^|[^a-z])draft(?:[^a-z]|$)/i.test(f.name);
+const retired = (f: File) => /(?:^|[^a-z])(?:superseded|obsolete|archived?|old)(?:[^a-z]|$)/i.test(f.name.replace(/\.\w+$/, ""));
+
+function related(a: File, b: File): boolean {
+  const x = a.edition!, y = b.edition!, sameName = stem(a.name) === stem(b.name) && stem(a.name).length >= 3, sameTitle = bare(x.title) === bare(y.title) && bare(x.title).length >= 6;
+  if ((!sameName && !sameTitle) || likeness(x.sample, y.sample) < 0.3) return false;
+  const numbers = (x.version && y.version && x.version !== y.version) || (numberIn(a.name) && numberIn(b.name) && numberIn(a.name) !== numberIn(b.name));
+  // Forms filled in many times share a title and most words. Only a mark in one of the names, or two version numbers, sets versions apart.
+  return !!numbers || (sameName && a.name.toLowerCase() !== b.name.toLowerCase()) || isDraft(a) !== isDraft(b) || (sameName && retired(a) !== retired(b));
+}
+
+/** Tells which files are not the version in force. */
+export function standings(files: File[]): Map<string, Standing> {
+  const list = files.filter((f) => f.kind === "evidence" && f.edition?.sample.length), out = new Map<string, Standing>(), seen = new Set<string>();
+  for (const first of list) {
+    if (seen.has(first.id)) continue;
+    const group = [first];
+    seen.add(first.id);
+    for (let i = 0; i < group.length; i++) for (const f of list) if (!seen.has(f.id) && related(group[i], f)) { seen.add(f.id); group.push(f); }
+    if (group.length < 2) continue;
+    // A draft is not in force, however new it is. Neither is a file whose name says that it is old.
+    const live = group.filter((f) => !isDraft(f) && !retired(f)), pool = live.length ? live : group;
+    const now = pool.find((f) => pool.every((g) => g === f || (order(f, g) ?? 0) > 0));
+    for (const f of group) {
+      if (f === now) continue;
+      if (!now) { if (pool.includes(f)) out.set(f.id, { kind: "unsure", of: pool.find((g) => g !== f)!.name }); continue; }
+      out.set(f.id, { kind: isDraft(f) && !((order(f, now) ?? 1) < 0) ? "draft" : "older", of: now.name });
+    }
+  }
+  return out;
+}
+
+/** For the auditors, who are told to trust it. The company picks its file names, so none appears here. */
+export const standingNote = (s: Standing) => ({ older: "Older version, not in force", draft: "Draft, not in force", unsure: "One of several versions, and the files do not show which is in force" })[s.kind];

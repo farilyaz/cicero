@@ -1,3 +1,4 @@
+import type { Edition, Standing } from "./editions.ts";
 export type Verdict = "PENDING" | "C" | "O" | "NC_MINOR" | "NC_MAJOR" | "NE" | "NA";
 
 export const verdicts: Record<Verdict, { code: string; label: string; help: string }> = {
@@ -48,6 +49,10 @@ export type Doc = {
   steering?: string[];
   /** Fingerprint of the file, to catch the same one uploaded twice. */
   hash?: string;
+  /** What the file says about its own version. Kept on the server. */
+  edition?: Edition;
+  /** Set when another file is, or may be, the version in force. Worked out when the audit is read. */
+  standing?: Standing;
 };
 
 export type Question = {
