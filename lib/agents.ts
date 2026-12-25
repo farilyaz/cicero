@@ -26,6 +26,8 @@ const SLICE_MS = Number(process.env.CICERO_SLICE_MS) || 120_000;
 const HARD_MS = 285_000;
 /** Blob's free plan allows 2,000 writes a month, so progress is saved in steps, not on every result. */
 const SAVE_MS = Number(process.env.CICERO_SAVE_MS) || 15_000;
+/** Once an audit is well under way, people look less often, and a lost worker repeats half a minute of work at most. */
+const SETTLED_MS = 45_000;
 const LEASE_MS = 60_000;
 /** Slices in a row that may end without finishing anything. Large audits can use as many productive ones as they need. */
 const MAX_IDLE = 6;
@@ -241,7 +243,8 @@ export async function runSlice(id: string): Promise<boolean> {
   }));
   const timer = setInterval(() => {
     const age = Date.now() - savedAt;
-    if ((dirty && age >= SAVE_MS) || age >= LEASE_MS / 2) save().catch((e) => control.abort(e));
+    const gap = Date.now() - Date.parse(run.startedAt) > SETTLED_MS ? 2 * SAVE_MS : SAVE_MS;
+    if ((dirty && age >= gap) || age >= LEASE_MS / 2) save().catch((e) => control.abort(e));
   }, Math.min(1000, SAVE_MS));
 
   const { run } = state.audit;

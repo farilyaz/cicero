@@ -6,10 +6,23 @@ import { accepted, fromDrop, fromFiles, unpack } from "@/lib/unpack";
 import { call, refreshAll } from "./client";
 import { Gather } from "./gather";
 import { ErrorNote } from "./marks";
+import type { Added } from "@/lib/audits";
 import type { Viewing } from "./workspace";
 
 const accept = [...accepted, "zip"].map((t) => `.${t}`).join(",");
-const DIRECT = 4_000_000, LIMIT = 30 * 1024 * 1024;
+const DIRECT = 4_000_000, TOGETHER = 3_500_000, LIMIT = 30 * 1024 * 1024;
+/** Small files travel and are stored together, because each request uses up some of the storage allowance. */
+function grouped(files: File[]): File[][] {
+  const out: File[][] = [];
+  let room = 0;
+  for (const f of files) {
+    // Pictures are read by AI one after another, so they do not wait for each other.
+    if (f.size > TOGETHER / 2 || /\.(png|jpe?g|webp)$/i.test(f.name)) { out.push([f]); room = 0; continue; }
+    if (f.size > room || out.at(-1)!.length >= 10) { out.push([]); room = TOGETHER; }
+    out.at(-1)!.push(f); room -= f.size;
+  }
+  return out;
+}
 const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
 export function Documents({ data, reload, view, go }: { data: AuditDetail; reload: () => Promise<void>; view: (v: Viewing) => void; go: (tab: string, extra?: string) => void }) {
@@ -26,8 +39,9 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
     setErrors([]); setOpening(true);
     const { files, problems } = await found.then(unpack).catch(() => ({ files: [], problems: ["Those files could not be opened. Try again."] }));
     setOpening(false); setErrors(problems); setQueue(files.map((f) => f.name));
-    for (const f of files) {
-      const url = `/api/audits/${audit.id}`;
+    const url = `/api/audits/${audit.id}`, say = (name: string, e: unknown) => setErrors((x) => [...x, `${name}: ${e instanceof Error ? e.message : e}`]);
+    for (const group of grouped(files)) {
+      const [f] = group;
       try {
         if (f.size > LIMIT) throw new Error("Files must be smaller than 30 MB.");
         if (f.size > DIRECT && !["localhost", "127.0.0.1"].includes(location.hostname)) {
@@ -38,11 +52,13 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
           await call(`${url}/documents`, "POST", { pathname: b.pathname, name: f.name, kind });
         } else {
           const form = new FormData();
-          form.set("file", f); form.set("kind", kind);
-          await call(`${url}/documents`, "POST", form);
+          for (const g of group) form.append("file", g);
+          form.set("kind", kind);
+          const done = await call<Added[]>(`${url}/documents`, "POST", form);
+          if (group.length > 1) for (const d of done) if (d.error) say(d.name, d.error);
         }
-      } catch (e) { setErrors((x) => [...x, `${f.name}: ${(e as Error).message}`]); }
-      setSent(null); setQueue((q) => q.slice(1));
+      } catch (e) { if (group.length === 1) say(f.name, e); else say(`${group.length} files, from ${f.name} to ${group.at(-1)!.name}`, e); }
+      setSent(null); setQueue((q) => q.slice(group.length));
       await reload();
     }
     refreshAll();

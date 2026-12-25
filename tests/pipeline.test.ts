@@ -265,7 +265,7 @@ test("a copy brings back a deleted audit, and a tampered one is refused", async 
 
   const back = await restoreAudit(bytes), now = await state(back.id);
   assert.notEqual(back.id, id);
-  const plain = (s: typeof was) => ({ ...s, audit: { ...s.audit, id: "", updatedAt: "" }, findings: s.findings.map((f) => ({ ...f, auditId: "" })), documents: s.documents.map((d) => ({ ...d, auditId: "" })), activity: [], seq: 0, lease: null });
+  const plain = (s: typeof was) => ({ ...s, audit: { ...s.audit, id: "", updatedAt: "" }, findings: s.findings.map((f) => ({ ...f, auditId: "" })), documents: s.documents.map((d) => ({ ...d, auditId: "", pack: "" })), activity: [], seq: 0, lease: null });
   assert.deepEqual(plain(JSON.parse(JSON.stringify(now))), plain(JSON.parse(JSON.stringify(was))), "nothing is lost on the way");
   assert.match((await store.documentText(back.id, now.documents.find((d) => d.id === doc.id)!))[0].text, /mandatory for all staff/);
   assert.equal((await store.listAudits())[0].id, back.id);
@@ -412,7 +412,7 @@ test("every standard says what to gather", async () => {
 test("missing stored text stops the audit instead of weakening it", async () => {
   const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
   const d = await add(id, "p.md", "Acme keeps a record of processing activities.");
-  fs.rmSync(path.join(dir, `audits/${id}/text/${d.id}.json`));
+  fs.rmSync(path.join(dir, store.textFile(id, d)));
   await agents.startAudit(id); await agents.runSlice(id);
   const { run } = (await state(id)).audit;
   assert.equal(run.status, "failed");
@@ -515,4 +515,30 @@ test("auditors are told which version of a policy is in force", async () => {
   assert.equal(s.audit.profile.employees, "", "a replaced document does not fill in company details");
   await store.removeDocument(id, s.documents[1].id);
   assert.equal(store.detail(await state(id)).documents[0].standing, undefined, "the only version left is the one in force");
+});
+
+test("files added together are stored together, and each can still go on its own", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Batch Ltd" });
+  const at = path.join(dir, "audits", id, "text"), none = async () => ({ parts: [], unsure: [] });
+  const up = (name: string, text: string) => ({ name, bytes: Buffer.from(text) });
+  await add(id, "first.md", "The first policy.");
+  const r = await store.addDocuments(id, [up("a.md", "Policy A."), up("again.md", "The first policy."), up("b.md", "Policy B."), up("twin.md", "Policy A."), up("bad.xyz", "?"), up("q.csv", "Ref,Question,Response\nQ1,Do you test backups?,Yes\nQ2,Is MFA used?,\n")], "auto", none);
+  assert.deepEqual(r.map((x) => x.error ?? x.doc!.name), ["a.md", "This is the same file as first.md, which is already here.", "b.md", "This is the same file as a.md, which is already here.", ".xyz files aren’t supported.", "q.csv"]);
+  assert.equal(fs.readdirSync(at).length, 2);
+  // Audits from before files were stored together keep each text under the file's own id.
+  let s = await state(id);
+  fs.writeFileSync(path.join(at, `${s.documents[0].id}.json`), JSON.stringify([{ locator: "part 1 of 1", text: "The first policy." }]));
+  await storage.update<typeof s>(store.stateKey(id), null, (x) => { delete x.documents[0].pack; });
+  s = await state(id);
+  assert.deepEqual((await store.allText(s)).map((c) => [c.name, c.text.split("\n")[0]]), [["first.md", "The first policy."], ["a.md", "Policy A."], ["b.md", "Policy B."], ["q.csv", "Question: Do you test backups?"]]);
+  assert.equal(new Set((await store.allText(s)).map((c) => c.id)).size, 4);
+  const { copyAudit, restoreAudit } = await import("../lib/copy.ts"), back = await restoreAudit((await copyAudit(id)).bytes);
+  assert.deepEqual((await store.allText(await state(back.id))).map((c) => c.text), (await store.allText(s)).map((c) => c.text));
+  assert.equal(fs.readdirSync(path.join(dir, "audits", back.id, "text")).length, 1);
+  await store.removeDocument(id, s.documents[1].id);
+  assert.deepEqual((await store.allText(await state(id))).map((c) => c.name), ["first.md", "b.md", "q.csv"], "the others keep their text");
+  for (const d of (await state(id)).documents.slice(1)) await store.removeDocument(id, d.id);
+  assert.equal(fs.readdirSync(at).filter((f) => f.includes(s.documents[1].pack!)).length, 0, "the last one takes the stored text with it");
+  await store.deleteAudit(back.id);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "audits", back.id), { recursive: true }).filter((f) => String(f).endsWith(".json")), []);
 });

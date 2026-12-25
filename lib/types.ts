@@ -49,6 +49,8 @@ export type Doc = {
   steering?: string[];
   /** Fingerprint of the file, to catch the same one uploaded twice. */
   hash?: string;
+  /** The stored file of text it shares with the files that were added with it. */
+  pack?: string;
   /** What the file says about its own version. Kept on the server. */
   edition?: Edition;
   /** Set when another file is, or may be, the version in force. Worked out when the audit is read. */

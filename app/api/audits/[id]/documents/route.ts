@@ -1,5 +1,5 @@
 import { transcribe } from "@/lib/agents";
-import { addDocument, load } from "@/lib/audits";
+import { addDocument, addDocuments, load } from "@/lib/audits";
 import { api } from "@/lib/http";
 import { UserError } from "@/lib/llm";
 import { readBytes, remove } from "@/lib/storage";
@@ -22,7 +22,13 @@ export const POST = api<{ id: string }>(async (req, { id }) => {
     [name, bytes, kind] = [String(b.name ?? "file"), r.data, kindOf(b.kind)];
   } else {
     const form = await req.formData();
-    const file = form.get("file");
+    const files = form.getAll("file").filter((f) => f instanceof File);
+    if (files.length > 1) {
+      if (files.length > 10) throw new UserError("Send at most 10 files at a time.");
+      if (files.reduce((n, f) => n + f.size, 0) > LIMIT) throw new UserError("Files must be smaller than 30 MB.");
+      return addDocuments(id, await Promise.all(files.map(async (f) => ({ name: f.name, bytes: Buffer.from(await f.arrayBuffer()) }))), kindOf(form.get("kind")), transcribe);
+    }
+    const [file] = files;
     if (!(file instanceof File)) throw new UserError("No file was received.");
     [name, bytes, kind] = [file.name, Buffer.from(await file.arrayBuffer()), kindOf(form.get("kind"))];
   }

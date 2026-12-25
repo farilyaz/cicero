@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import { z } from "zod";
-import { detail, documentText, load, note, stateKey, syncIndex, textKey, type State } from "./audits.ts";
+import { detail, load, note, stateKey, syncIndex, textKey, textsOf, type State } from "./audits.ts";
 import { getFramework } from "./frameworks/index.ts";
 import { UserError } from "./llm.ts";
 import { storageLeft } from "./spend.ts";
@@ -74,8 +74,8 @@ const Copy = z.object({
 /** Everything needed to bring an audit back, in one compressed file. */
 export async function copyAudit(id: string) {
   const { data: state } = await load(id);
-  const texts = Object.fromEntries(await Promise.all(state.documents.filter((d) => d.chars).map(async (d) =>
-    [d.id, (await documentText(id, d)).map(({ locator, text, head, cells }) => ({ locator, text, head, cells }))] as const)));
+  const filled = state.documents.filter((d) => d.chars), read = await textsOf(id, filled);
+  const texts = Object.fromEntries(filled.map((d, i) => [d.id, read[i].map(({ locator, text, head, cells }) => ({ locator, text, head, cells }))]));
   const bytes = await promisify(gzip)(JSON.stringify({ cicero: 1, state, texts }));
   if (bytes.length > LIMIT) throw new UserError("This audit is too large to copy in one file. Download the PDF and the Excel sheet instead.");
   return { bytes, company: state.audit.company };
@@ -101,7 +101,7 @@ export async function restoreAudit(bytes: Buffer) {
   if (s.documents.some((d) => d.chars && !texts[d.id]?.length)) throw unusable();
 
   const id = crypto.randomBytes(4).toString("hex"), now = new Date().toISOString();
-  const { run } = s.audit;
+  const { run } = s.audit, pack = crypto.randomBytes(6).toString("hex");
   const state: State = {
     ...s,
     audit: {
@@ -110,17 +110,17 @@ export async function restoreAudit(bytes: Buffer) {
       run: run.status === "running" ? { ...run, status: "stopped", finishedAt: now } : run,
     },
     findings: s.findings.map((f) => ({ ...f, auditId: id })),
-    documents: s.documents.map((d) => ({ ...d, auditId: id })),
+    documents: s.documents.map((d) => ({ ...d, auditId: id, pack: d.chars ? pack : undefined })),
     seq: s.activity.reduce((n, a) => Math.max(n, a.id), ids.reduce((n, x) => Math.max(n, x), s.seq)),
     lease: { owner: "", until: 0, attempts: 0 },
   };
   note(state, "You", "Restored this audit from a copy");
   const kept = state.documents.filter((d) => d.chars);
   try {
-    await Promise.all(kept.map((d) => writeJson(textKey(id, d.id), texts[d.id], null)));
+    if (kept.length) await writeJson(textKey(id, pack), Object.fromEntries(kept.map((d) => [d.id, texts[d.id]])), null);
     await writeJson(stateKey(id), state, null);
   } catch (e) {
-    await remove([stateKey(id), ...kept.map((d) => textKey(id, d.id))]).catch(() => {});
+    await remove([stateKey(id), textKey(id, pack)]).catch(() => {});
     throw e;
   }
   await syncIndex(state);

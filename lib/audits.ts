@@ -5,6 +5,7 @@ import { editionOf, standings } from "./editions.ts";
 import { getFramework, type Requirement } from "./frameworks/index.ts";
 import { UserError } from "./llm.ts";
 import { parseFile, type Part } from "./parse-files.ts";
+import type { ParsedQuestion } from "./workbooks.ts";
 import { storageLeft } from "./spend.ts";
 import { readJson, remove, update, writeJson } from "./storage.ts";
 import {
@@ -39,6 +40,8 @@ const INDEX = "index.json";
 const ID = /^[0-9a-f]{8}$/;
 export const stateKey = (id: string) => { if (!ID.test(id)) throw new UserError("That audit no longer exists."); return `audits/${id}/state.json`; };
 export const textKey = (id: string, doc: string) => `audits/${id}/text/${doc}.json`;
+/** Where a file's text is kept. Files that were added together share one. */
+export const textFile = (id: string, d: Pick<Doc, "id" | "pack">) => textKey(id, d.pack ?? d.id);
 const now = () => new Date().toISOString();
 const gone = () => new UserError("That audit no longer exists.");
 
@@ -76,7 +79,7 @@ export const listAudits = async () => (await readJson<AuditListItem[]>(INDEX))?.
 
 export function detail(s: State): AuditDetail {
   const old = standings(s.documents);
-  return { audit: { ...s.audit, logos: { body: !!s.logos.body, company: !!s.logos.company } }, findings: s.findings, documents: s.documents.map(({ edition: _, ...d }) => ({ ...d, standing: old.get(d.id) })), questions: s.questions, activity: s.activity };
+  return { audit: { ...s.audit, logos: { body: !!s.logos.body, company: !!s.logos.company } }, findings: s.findings, documents: s.documents.map(({ edition: _, pack: __, ...d }) => ({ ...d, standing: old.get(d.id) })), questions: s.questions, activity: s.activity };
 }
 export const getDetail = async (id: string) => detail((await load(id)).data);
 
@@ -138,7 +141,7 @@ export async function updateAudit(id: string, o: { company?: string; auditType?:
 
 export async function deleteAudit(id: string) {
   const { data: s } = await load(id);
-  await remove([stateKey(id), ...s.documents.map((d) => textKey(id, d.id))]);
+  await remove([stateKey(id), ...new Set(s.documents.map((d) => textFile(id, d)))]);
   await update<AuditListItem[]>(INDEX, [], (list) => { list.splice(0, list.length, ...list.filter((a) => a.id !== id)); });
 }
 
@@ -179,13 +182,12 @@ export async function setAction(id: string, findingId: number, o: { owner?: stri
 }
 
 /** Reads the file, keeps its text and lets the file itself go. */
-export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer, pages: number[]) => Promise<{ parts: Part[]; unsure: number[] }>): Promise<Doc> {
-  const { data: before } = await load(id);
-  if (before.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
-  await storageLeft();
-  const hash = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 32);
-  const twin = before.documents.find((d) => d.hash === hash && d.status === "ready");
-  if (twin) throw new UserError(`This is the same file as ${twin.name}, which is already here.`);
+type Transcribe = (name: string, bytes: Buffer, pages: number[]) => Promise<{ parts: Part[]; unsure: number[] }>;
+type Upload = { name: string; bytes: Buffer };
+type Read = { doc: Doc; parts: Part[]; questions: ParsedQuestion[] };
+export type Added = { name: string; doc?: Doc; error?: string };
+
+async function readUpload(id: string, { name, bytes }: Upload, hash: string, kind: "auto" | "evidence" | "questionnaire", transcribe: Transcribe): Promise<Read> {
   const safe = path.basename(name).slice(0, 200) || "file";
   const parsed = await parseFile(safe, bytes, kind);
   // A scan that came back as nothing but [illegible] marks was not read.
@@ -208,42 +210,87 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
   };
   // Each part is numbered within its file.
   if (parts.length > COMPARISONS) throw new UserError("This file holds more text than Cicero can read. Split it into smaller files.");
-  if (parts.length) await writeJson(textKey(id, docId), parts, null);
+  return { doc, parts, questions: parsed.questions };
+}
+
+/** Adds files together, so that a folder of them costs two storage writes and not two for each. One bad file does not stop the others. */
+export async function addDocuments(id: string, files: Upload[], kind: "auto" | "evidence" | "questionnaire", transcribe: Transcribe): Promise<Added[]> {
+  const { data: before } = await load(id);
+  if (before.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
+  await storageLeft();
+  const out: Added[] = files.map((f) => ({ name: f.name })), read: (Read | undefined)[] = [], hashes = new Map<string, string>();
+  for (const d of before.documents) if (d.hash && d.status === "ready") hashes.set(d.hash, d.name);
+  const todo = files.map((f, i) => {
+    const hash = crypto.createHash("sha256").update(f.bytes).digest("hex").slice(0, 32), twin = hashes.get(hash);
+    if (twin) out[i].error = `This is the same file as ${twin}, which is already here.`; else hashes.set(hash, f.name);
+    return { f, i, hash };
+  }).filter(({ i }) => !out[i].error);
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
+    for (let t; (t = todo.shift()); ) {
+      try { read[t.i] = await readUpload(id, t.f, t.hash, kind, transcribe); } catch (e) {
+        if (!(e instanceof UserError)) console.error("[cicero] could not read a file:", e instanceof Error ? e.message : e);
+        out[t.i].error = e instanceof Error ? e.message : "This file could not be read.";
+      }
+    }
+  }));
+  const good = read.filter((r) => r !== undefined), texts = good.filter((r) => r.parts.length);
+  if (!good.length) return out;
+  const pack = crypto.randomBytes(6).toString("hex");
+  for (const { doc } of texts) doc.pack = pack;
+  if (texts.length) await writeJson(textKey(id, pack), Object.fromEntries(texts.map((r) => [r.doc.id, r.parts])), null);
   try {
     await edit(id, (s) => {
-      doc.no = ++s.seq;
-      s.documents.push(doc);
-      for (const q of parsed.questions) s.questions.push({ id: ++s.seq, documentId: docId, ...q, answer: "", status: "", evidence: [] });
-      if (s.audit.framework === "custom" && parsed.kind === "questionnaire")
-        addRequirements(s, parsed.questions.map((q, i) => ({ ref: q.ref || `Q${i + 1}`, section: q.sheet, title: q.question.length > 90 ? q.question.slice(0, 87) + "…" : q.question, question: q.question })), docId);
-      note(s, "You", `Added ${safe}${parsed.questions.length ? ` with ${parsed.questions.length} questions` : ""}`);
+      for (const { doc, questions } of good) {
+        doc.no = ++s.seq;
+        s.documents.push(doc);
+        for (const q of questions) s.questions.push({ id: ++s.seq, documentId: doc.id, ...q, answer: "", status: "", evidence: [] });
+        if (s.audit.framework === "custom" && doc.kind === "questionnaire")
+          addRequirements(s, questions.map((q, i) => ({ ref: q.ref || `Q${i + 1}`, section: q.sheet, title: q.question.length > 90 ? q.question.slice(0, 87) + "…" : q.question, question: q.question })), doc.id);
+        if (good.length <= 5) note(s, "You", `Added ${doc.name}${questions.length ? ` with ${questions.length} questions` : ""}`);
+      }
+      if (good.length > 5) note(s, "You", `Added ${good.length} files: ${good.slice(0, 3).map((r) => r.doc.name).join(", ")} and ${good.length - 3} more`);
     });
-  } catch (e) { await remove([textKey(id, docId)]); throw e; }
-  return doc;
+  } catch (e) { if (texts.length) await remove([textKey(id, pack)]); throw e; }
+  read.forEach((r, i) => { if (r) out[i].doc = r.doc; });
+  return out;
+}
+
+export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: Transcribe): Promise<Doc> {
+  const [r] = await addDocuments(id, [{ name, bytes }], kind, transcribe);
+  if (!r.doc) throw new UserError(r.error!);
+  return r.doc;
 }
 
 export async function removeDocument(id: string, docId: string) {
-  await edit(id, (s) => {
+  let key = "";
+  const left = await edit(id, (s) => {
     const doc = s.documents.find((d) => d.id === docId);
     if (!doc) throw new UserError("That file no longer exists.");
+    key = textFile(id, doc);
     s.documents = s.documents.filter((d) => d.id !== docId);
     s.questions = s.questions.filter((q) => q.documentId !== docId);
     s.findings = s.findings.filter((f) => f.documentId !== docId);
     s.comparisons = s.comparisons?.filter((c) => !c.documents.includes(docId));
     note(s, "You", `Removed ${doc.name}`);
   });
-  await remove([textKey(id, docId)]);
+  // Files that were added together share one file of text.
+  if (!left.documents.some((d) => textFile(id, d) === key)) await remove([key]);
 }
 
 /** Document text never changes after upload, so these reads can use the cache. */
-export async function documentText(id: string, doc: Doc): Promise<Chunk[]> {
-  if (!doc.chars) return [];
-  const r = await readJson<Part[]>(textKey(id, doc.id), false);
-  // Auditing without a file that should be there would look like a real result.
-  if (!r) throw new UserError(`The stored text of ${doc.name} is missing. Remove that file and upload it again.`);
-  return r.data.map((c, i) => ({ ...c, id: doc.no * 10_000 + i, document_id: doc.id, name: doc.name }));
+export async function textsOf(id: string, docs: Doc[]): Promise<Chunk[][]> {
+  const files = new Map<string, Promise<{ data: Part[] | Record<string, Part[]> } | null>>();
+  for (const d of docs) if (d.chars && !files.has(textFile(id, d))) files.set(textFile(id, d), readJson(textFile(id, d), false));
+  return Promise.all(docs.map(async (doc) => {
+    if (!doc.chars) return [];
+    const data = (await files.get(textFile(id, doc)))?.data, parts = Array.isArray(data) ? data : data?.[doc.id];
+    // Auditing without a file that should be there would look like a real result.
+    if (!parts) throw new UserError(`The stored text of ${doc.name} is missing. Remove that file and upload it again.`);
+    return parts.map((c, i) => ({ ...c, id: doc.no * 10_000 + i, document_id: doc.id, name: doc.name }));
+  }));
 }
-export const allText = async (s: State) => [...(await Promise.all(s.documents.map((d) => documentText(s.audit.id, d)))).flat(), ...compared(s)];
+export const documentText = async (id: string, doc: Doc): Promise<Chunk[]> => (await textsOf(id, [doc]))[0];
+export const allText = async (s: State) => [...(await textsOf(s.audit.id, s.documents)).flat(), ...compared(s)];
 
 export async function saveLogo(id: string, which: "body" | "company", bytes: Buffer | null) {
   let uri: string | null = null;
