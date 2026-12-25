@@ -125,10 +125,13 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
       const sound = (x: { evidence: { documentId: string }[] }) => x.evidence.every((e) => files.has(e.documentId));
       for (const f of s.findings) {
         f.prior = f.verdict;
+        f.failed = undefined;
         if (f.source === "you" || f.source === "assistant") continue;
         // A result that already passed stays, unless the file it relied on is gone.
         if (gapsOnly && (f.verdict === "C" || f.verdict === "NA") && sound(f)) continue;
-        Object.assign(f, structuredClone(store.blank));
+        const { verdict, comment, gap, recommendation, evidence } = f;
+        const proven = gapsOnly && (verdict === "NC_MAJOR" || verdict === "NC_MINOR") && evidence.length > 0 && sound(f);
+        Object.assign(f, structuredClone(store.blank), proven ? { failed: { verdict, comment, gap, recommendation, evidence } } : {});
       }
       for (const q of s.questions) if (!gapsOnly || q.status !== "answered" || !sound(q)) Object.assign(q, { answer: "", status: "", evidence: [] });
       if (!gapsOnly) {
@@ -215,6 +218,7 @@ export async function runSlice(id: string): Promise<boolean> {
     ctx.text = ctx.text.map((c) => withhold(c, steering.get(c.document_id) ?? []));
     await stage(ctx, "audit", auditControls);
     await stage(ctx, "challenge", challenge);
+    keepFailures(state);
     await stage(ctx, "questionnaire", answerQuestions);
     await stage(ctx, "conclude", conclude);
     run.status = "done";
@@ -441,6 +445,14 @@ Status: "answered" when documents or records support the answer; "partial" when 
     }
   });
   if (todo.length) store.note(ctx.state, "Questionnaire agent", `Answered ${questions.length} questions`);
+}
+
+/** Only evidence can clear a failure that a document proved. "Not evidenced" on a second look does not. */
+function keepFailures(s: State) {
+  for (const f of s.findings) {
+    if (f.failed && f.verdict === "NE" && f.source === "agent") Object.assign(f, f.failed, { agentVerdict: f.failed.verdict });
+    f.failed = undefined;
+  }
 }
 
 // 5. Lead auditor

@@ -212,6 +212,26 @@ test("nonconformities with the same evidence count as one failure", async () => 
   assert.deepEqual(sameFailure(list[1], list), []);
 });
 
+test("checking the gaps never turns a proven failure into missing evidence", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  const doc = await add(id, "p.md", "Laptops were not encrypted in May.");
+  await agents.startAudit(id); await agents.runSlice(id);
+  const at = async () => (await state(id)).findings.find((f) => f.ref === "A.5.7")!;
+  // The stand-in always answers "not evidenced" here, as the real model sometimes does on a second look.
+  const fail = (documentId: string) => storage.update(store.stateKey(id), null, (s: Awaited<ReturnType<typeof state>>) => {
+    Object.assign(s.findings.find((f) => f.ref === "A.5.7")!, { verdict: "NC_MINOR", source: "agent", gap: "Not encrypted.", evidence: [{ chunkId: 1, documentId, document: "p.md", locator: "", quote: "Laptops were not encrypted in May." }] });
+  });
+  await fail(doc.id);
+  await agents.startAudit(id, "You", true); await agents.runSlice(id);
+  assert.deepEqual([(await at()).verdict, (await at()).gap, (await at()).evidence.length, (await at()).failed], ["NC_MINOR", "Not encrypted.", 1, undefined]);
+  await fail("a file since removed");
+  await agents.startAudit(id, "You", true); await agents.runSlice(id);
+  assert.equal((await at()).verdict, "NE", "a failure goes when its document does");
+  await fail(doc.id);
+  await agents.startAudit(id); await agents.runSlice(id);
+  assert.equal((await at()).verdict, "NE", "checking everything starts afresh");
+});
+
 test("missing stored text stops the audit instead of weakening it", async () => {
   const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
   const d = await add(id, "p.md", "Acme keeps a record of processing activities.");

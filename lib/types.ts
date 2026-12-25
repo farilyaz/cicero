@@ -32,6 +32,8 @@ export type Finding = {
   action?: Action;
   /** The verdict before the latest run, to show what changed. */
   prior?: Verdict;
+  /** A proven failure from before a check of the gaps, held until that check has finished with it. */
+  failed?: Pick<Finding, "verdict" | "comment" | "gap" | "recommendation" | "evidence">;
   /** The question sheet this requirement came from, in custom audits. */
   documentId?: string;
 };

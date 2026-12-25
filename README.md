@@ -62,7 +62,7 @@ Uploaded files are read and dropped. Their text and the audit results are kept i
 
 ## Running again
 
-**Check gaps only** keeps results that already passed and checks the rest against the current files. **Check everything** starts over. Results a person changed are kept either way.
+**Check gaps only** keeps results that already passed and checks the rest against the current files. A failure that a document proved stays until new evidence clears it. **Check everything** starts over. Results a person changed are kept either way.
 
 ## Still needed
 
