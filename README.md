@@ -58,6 +58,10 @@ Three rules are enforced in code, not left to the model:
 
 Uploaded files are read and dropped. Their text and the audit results are kept in the private Blob store until the audit is deleted. Files over 4 MB pass through that store on the way in, are deleted once read, and expire within two days if that fails. Text needed for each check goes to OpenAI with response storage turned off.
 
+## Running again
+
+**Check gaps only** keeps results that already passed and checks the rest against the current files. **Check everything** starts over. Results a person changed are kept either way.
+
 ## How it stays running
 
 A Vercel function can work for 300 seconds. An audit works in slices: each slice claims the audit, saves progress every 8 seconds, stops early and calls the next one. If a slice is cut off, opening the audit page restarts it.
