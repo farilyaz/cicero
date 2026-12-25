@@ -15,7 +15,7 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
   // Only shown once a second run has something to compare with.
   const rank = { NC_MAJOR: 0, NC_MINOR: 1, NE: 1, PENDING: 1, O: 2, C: 3, NA: 3 };
   const changed = run.status === "done" ? findings.filter((f) => f.prior && f.prior !== "PENDING" && f.prior !== f.verdict).sort((a, b) => rank[a.verdict] - rank[b.verdict]) : [];
-  const broken = counts.NC_MAJOR + counts.NC_MINOR, causes = failures(findings).length;
+  const problems = failures(findings);
   const sections = [...new Set(findings.map((f) => f.section))];
 
   if (run.status === "idle" && counts.PENDING === total) return (
@@ -56,8 +56,26 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
             <li key={v}><button onClick={() => go("requirements", `&show=${v}`)} className="flex items-center gap-2 rounded-md border border-line py-1.5 pl-2 pr-3 text-sm hover:bg-wash"><Mark verdict={v} /><span className="font-semibold tabular-nums">{counts[v]}</span>{verdicts[v].label}</button></li>
           ))}
         </ul>
-        {causes < broken ? <p className="mt-3 text-sm text-soft">The {broken} nonconformities come from {causes} {causes === 1 ? "failure" : "separate failures"}.</p> : null}
       </section>
+
+      {problems.length && run.status !== "running" ? (
+        <section>
+          <h2 className="font-semibold">{problems.length === 1 ? "1 problem found" : `${problems.length} problems found`}</h2>
+          <p className="mb-3 text-sm text-soft">One problem can break several requirements. Fix it once.</p>
+          <ul className="divide-y divide-line border-y border-line text-sm">
+            {problems.map((g) => {
+              const [f] = g, worst = g.find((x) => x.verdict === "NC_MAJOR") ?? f;
+              return (
+                <li key={f.id}><button onClick={() => go("requirements", `&open=${f.id}`)} className="flex w-full gap-3 py-3 text-left hover:bg-wash">
+                  <Mark verdict={worst.verdict} />
+                  <span className="min-w-0 flex-1"><span className="block max-w-prose font-medium">{f.gap || f.title}</span>
+                    <span className="block text-soft">Breaks {g.map((x) => x.ref).join(", ")}{f.action?.fixedOn ? ". Reported fixed" : f.action ? `. ${[f.action.owner, f.action.due && `due ${new Date(f.action.due).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}`].filter(Boolean).join(", ")}` : ""}</span></span>
+                </button></li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
 
       {audit.conclusion && run.status !== "running" ? (
         <section className="grid gap-x-10 gap-y-6 md:grid-cols-2">

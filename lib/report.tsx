@@ -112,8 +112,10 @@ export async function renderReport({ audit, findings, documents, logos }: State)
   const counts = countVerdicts(findings);
   const outcome = outcomeOf(counts);
   const sections = [...new Set(findings.map((f) => f.section))];
-  const open = (["NC_MAJOR", "NC_MINOR", "NE", "O"] as Verdict[]).flatMap((v) => findings.filter((f) => f.verdict === v));
-  const same = new Map(failures(findings).filter((g) => g.length > 1).flatMap((g) => g.map((f) => [f.id, g.filter((x) => x.id !== f.id).map((x) => x.ref).join(", ")] as const)));
+  // One row for each problem, not for each requirement it breaks.
+  const problems = failures(findings);
+  const open = [...problems.map(([f, ...also]) => ({ f, also, verdict: [f, ...also].some((x) => x.verdict === "NC_MAJOR") ? "NC_MAJOR" as Verdict : f.verdict })),
+    ...(["NE", "O"] as Verdict[]).flatMap((v) => findings.filter((f) => f.verdict === v).map((f) => ({ f, also: [] as typeof findings, verdict: v })))];
   const total = findings.length;
 
   const Chrome = () => (
@@ -228,11 +230,11 @@ export async function renderReport({ audit, findings, documents, logos }: State)
           <Text style={s.h}>REGISTER OF FINDINGS</Text>
           <View>
             <View style={s.head} fixed>{([["Ref", 62], ["Grade", 74], ["Finding", undefined], ["Recommended action", 180]] as const).map(([h, w]) => <Cell key={h} w={w}><Text style={s.b}>{h}</Text></Cell>)}</View>
-            {open.map((f) => (
+            {open.map(({ f, also, verdict }) => (
               <View key={f.id} style={s.row} wrap={false}>
                 <Cell w={62}><Text style={s.b}>{t(f.ref)}</Text></Cell>
-                <Cell w={74}><Text style={{ color: tone[f.verdict], fontWeight: 700 }}>{verdicts[f.verdict].label}</Text></Cell>
-                <Cell><Text style={s.b}>{t(f.title)}</Text><Text>{t(f.gap || f.comment)}</Text>{same.get(f.id) ? <Text style={[s.small, { marginTop: 3 }]}>Same failure as {t(same.get(f.id)!)}</Text> : null}</Cell>
+                <Cell w={74}><Text style={{ color: tone[verdict], fontWeight: 700 }}>{verdicts[verdict].label}</Text></Cell>
+                <Cell><Text style={s.b}>{t(f.title)}</Text><Text>{t(f.gap || f.comment)}</Text>{also.length ? <Text style={[s.small, { marginTop: 3 }]}>Also breaks {t(also.map((x) => x.ref).join(", "))}</Text> : null}</Cell>
                 <Cell w={180}>
                   <Text>{t(f.recommendation || "None recorded.")}</Text>
                   {f.action ? <Text style={[s.small, { marginTop: 3 }]}>{t([f.action.owner && `Owner: ${f.action.owner}`, f.action.due && `Due: ${date(f.action.due)}`, f.action.fixedOn && `Reported fixed: ${date(f.action.fixedOn)}`].filter(Boolean).join(". "))}</Text> : null}

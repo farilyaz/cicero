@@ -7,7 +7,7 @@ import { parseFile, type Part } from "./parse-files.ts";
 import { readJson, remove, update, writeJson } from "./storage.ts";
 import {
   type Audit, type AuditDetail, type AuditListItem, type Activity, type Doc, type Finding, type Profile, type Question, type Verdict,
-  auditTypes, countVerdicts, emptyProfile, idleRun, profileFields, verdicts,
+  auditTypes, countVerdicts, emptyProfile, idleRun, profileFields, sameFailure, verdicts,
 } from "./types.ts";
 
 /** Everything about one audit except document text, kept in a single file so each change is one write. */
@@ -164,8 +164,11 @@ export async function setAction(id: string, findingId: number, o: { owner?: stri
       owner: typeof o.owner === "string" ? o.owner.trim().slice(0, 120) : old.owner, due: typeof o.due === "string" ? o.due : old.due,
       fixedOn: typeof o.fixed === "boolean" ? (o.fixed ? old.fixedOn || now().slice(0, 10) : "") : old.fixedOn,
     };
-    f.action = next.owner || next.due || next.fixedOn ? next : undefined;
-    note(s, actor, next.fixedOn && !old.fixedOn ? `Marked ${f.ref} as fixed` : !f.action ? `Cleared the action for ${f.ref}` : `Assigned ${f.ref}${next.owner ? ` to ${next.owner}` : ""}${next.due ? `, due ${next.due}` : ""}`);
+    // One problem has one fix, so every requirement it breaks gets the same owner and date.
+    const all = [f, ...sameFailure(f, s.findings)];
+    for (const x of all) x.action = next.owner || next.due || next.fixedOn ? { ...next } : undefined;
+    const refs = all.map((x) => x.ref).join(", ");
+    note(s, actor, next.fixedOn && !old.fixedOn ? `Marked ${refs} as fixed` : !f.action ? `Cleared the action for ${refs}` : `Assigned ${refs}${next.owner ? ` to ${next.owner}` : ""}${next.due ? `, due ${next.due}` : ""}`);
   });
 }
 

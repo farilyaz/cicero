@@ -30,6 +30,8 @@ export type Finding = {
   checked?: boolean;
   /** Who closes the gap and by when. People set this, and audit runs leave it alone. */
   action?: Action;
+  /** Id of the finding whose requirement names this failure most directly. */
+  home?: number;
   /** The verdict before the latest run, to show what changed. */
   prior?: Verdict;
   /** A proven failure from before a check of the gaps, held until that check has finished with it. */
@@ -165,22 +167,30 @@ export function stillNeeded(audit: Pick<Audit, "requests">, findings: Finding[])
 }
 
 /**
- * Nonconformities grouped by the failure behind them. One missed review can break several requirements,
- * and then the same lines of evidence are quoted under each. Two belong together when at least two thirds of the shorter list matches.
+ * Nonconformities grouped by the problem behind them, worst first. One missed review can break several requirements.
+ * Two belong together when the lead auditor gave them the same home, or when at least two thirds of the shorter list of
+ * quoted lines matches. The requirement that names the problem most directly comes first in each group.
  */
 export function failures(findings: Finding[]): Finding[][] {
   const lines = (f: Finding) => new Set(f.evidence.flatMap((e) => e.quote.split("\n").map((l) => `${e.documentId} ${l.trim().toLowerCase()}`)));
+  const broken = findings.filter((x) => x.verdict === "NC_MAJOR" || x.verdict === "NC_MINOR"), ids = new Set(broken.map((f) => f.id));
+  const homeOf = (f: Finding) => (f.home !== undefined && ids.has(f.home) ? f.home : f.id);
   const groups: { list: Finding[]; quotes: Set<string>[] }[] = [];
-  for (const f of findings.filter((x) => x.verdict === "NC_MAJOR" || x.verdict === "NC_MINOR")) {
+  for (const f of broken) {
     const mine = lines(f);
-    const same = groups.filter((g) => g.quotes.some((q) => {
+    const same = groups.filter((g) => g.list.some((x) => homeOf(x) === homeOf(f)) || g.quotes.some((q) => {
       const least = Math.min(q.size, mine.size);
       return least > 0 && [...mine].filter((l) => q.has(l)).length >= (least * 2) / 3;
     }));
     const joined = { list: [...same.flatMap((g) => g.list), f], quotes: [...same.flatMap((g) => g.quotes), mine] };
     groups.splice(0, groups.length, ...groups.filter((g) => !same.includes(g)), joined);
   }
-  return groups.map((g) => g.list);
+  const major = (g: Finding[]) => g.some((f) => f.verdict === "NC_MAJOR");
+  return groups.map(({ list }) => {
+    const votes = (f: Finding) => list.filter((x) => homeOf(x) === f.id && x !== f).length;
+    const lead = list.reduce((a, b) => (votes(b) > votes(a) ? b : a));
+    return [lead, ...list.filter((f) => f !== lead)];
+  }).sort((a, b) => +major(b) - +major(a));
 }
 /** The other requirements broken by the same failure. */
 export const sameFailure = (f: Finding, findings: Finding[]) => (failures(findings).find((g) => g.some((x) => x.id === f.id)) ?? []).filter((x) => x.id !== f.id);

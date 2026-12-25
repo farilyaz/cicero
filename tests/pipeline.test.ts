@@ -350,6 +350,14 @@ test("a failure is reported where it belongs, and never lost", async () => {
   const f = (await state(id)).findings, by = (ref: string) => f.find((x) => x.ref === ref)!;
   assert.deepEqual(["A.5.15", "A.5.16", "A.5.18", "A.8.2", "A.8.3"].map((r) => by(r).verdict), ["C", "NC_MINOR", "NC_MINOR", "NC_MINOR", "NC_MINOR"]);
   assert.match(by("A.5.15").comment, /A related failure is reported under A\.5\.18\./);
+  // What stays failed for one reason is one problem, led by the requirement that names it, with one follow-up.
+  const { failures } = await import("../lib/types.ts");
+  assert.equal(failures(f).length, 1);
+  await store.setAction(id, by("A.8.2").id, { owner: "Priya", due: "2027-01-31" });
+  const after = (await state(id)).findings;
+  assert.deepEqual(after.filter((x) => x.action?.owner === "Priya").map((x) => x.ref), ["A.5.16", "A.5.18", "A.8.2", "A.8.3"]);
+  const alone = f.map((x) => ({ ...x, evidence: [] }));
+  assert.deepEqual(failures(alone).map((g) => g.map((x) => x.ref)), [["A.5.18", "A.5.16"], ["A.8.2"], ["A.8.3"]]);
   s.script = undefined; s.homes = undefined;
 });
 

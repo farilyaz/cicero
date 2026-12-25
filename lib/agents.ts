@@ -142,7 +142,7 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
       const sound = (x: { evidence: { documentId: string; chunkId: number }[] }) => x.evidence.every((e) => files.has(e.documentId) && (e.chunkId % 10_000 < store.COMPARISONS || made.has(e.chunkId)));
       for (const f of s.findings) {
         f.prior = f.verdict;
-        f.failed = undefined;
+        f.failed = f.home = undefined;
         if (f.source === "you" || f.source === "assistant") continue;
         // A result that already passed stays, unless the file it relied on is gone.
         if (gapsOnly && (f.verdict === "C" || f.verdict === "NA") && sound(f)) continue;
@@ -511,6 +511,8 @@ async function settleHomes(ctx: Ctx) {
       input: failed.map((f) => `id ${f.id} | ${f.ref} ${f.title}\nQuestion: ${f.question}\nFinding: ${f.comment}\nGap: ${f.gap}`).join("\n\n"),
     });
     const said = new Map(r.findings.map((x) => [x.id, x])), byId = new Map(failed.map((f) => [f.id, f]));
+    // What stays failed is still shown as one problem.
+    for (const f of failed) { const home = said.get(f.id)?.home; f.home = home !== undefined && byId.has(home) && said.get(home)?.home === home ? home : undefined; }
     const moved = failed.flatMap((f) => {
       const x = said.get(f.id), home = x && byId.get(x.home);
       // Only a home that keeps its own finding counts, or two findings could each point at the other and both go.

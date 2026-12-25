@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { State } from "./audits.ts";
-import { sameFailure, stillNeeded, verdicts, type Evidence } from "./types.ts";
+import { failures, stillNeeded, verdicts, type Evidence } from "./types.ts";
 
 const cite = (list: Evidence[]) => list.map((e) => `${e.document}, ${e.locator}: “${e.quote}”`).join("\n");
 // A leading apostrophe stops text such as "=HYPERLINK(...)" from running if the sheet is saved as CSV.
@@ -34,16 +34,18 @@ export async function requestsWorkbook(s: State): Promise<Buffer> {
 
 export async function findingsWorkbook(s: State): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  const add = (name: string, keep: (v: string) => boolean, extra: string[], more: (f: State["findings"][number]) => string[] = () => []) => {
+  const add = (name: string, rows: State["findings"], extra: string[], more: (f: State["findings"][number]) => string[] = () => []) => {
     const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
     ws.columns = [["Ref", 12], ["Requirement", 40], ["Result", 16], ["Comment", 60], ["Gap", 50], ["Recommended action", 50], ["Evidence", 60], ...extra.map((e) => [e, 22] as const)]
       .map(([header, width]) => ({ header: header as string, width: width as number }));
     ws.getRow(1).font = { bold: true };
-    for (const f of s.findings.filter((x) => keep(x.verdict)))
+    for (const f of rows)
       ws.addRow([f.ref, f.title, verdicts[f.verdict].label, f.comment, f.gap, f.recommendation, cite(f.evidence), ...more(f)].map(safe)).alignment = top;
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 7 + extra.length } };
   };
-  add("Corrective actions", (v) => ["NC_MAJOR", "NC_MINOR", "NE", "O"].includes(v), ["Owner", "Due date", "Fixed on", "Same failure as", "Root cause"], (f) => [f.action?.owner ?? "", f.action?.due ?? "", f.action?.fixedOn ?? "", sameFailure(f, s.findings).map((x) => x.ref).join(", ")]);
-  add("All requirements", () => true, []);
+  // One row for each problem, since it needs one fix.
+  const problems = failures(s.findings), also = new Map(problems.map(([f, ...rest]) => [f.id, rest.map((x) => x.ref).join(", ")]));
+  add("Corrective actions", [...problems.map(([f]) => f), ...s.findings.filter((f) => f.verdict === "NE" || f.verdict === "O")], ["Owner", "Due date", "Fixed on", "Also breaks", "Root cause"], (f) => [f.action?.owner ?? "", f.action?.due ?? "", f.action?.fixedOn ?? "", also.get(f.id) ?? ""]);
+  add("All requirements", s.findings, []);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

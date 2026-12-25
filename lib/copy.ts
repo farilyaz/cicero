@@ -46,7 +46,7 @@ const Copy = z.object({
     findings: z.array(z.object({
       id: num, ref: text(200), section: text(500), title: text(1000), question: text(), ...graded,
       source: z.enum(["", "agent", "you", "assistant"]), agentVerdict: verdict, updatedAt: at, checked: z.boolean().optional(),
-      action: z.object({ owner: text(120), due: day, fixedOn: day }).optional(), prior: verdict.optional(),
+      action: z.object({ owner: text(120), due: day, fixedOn: day }).optional(), prior: verdict.optional(), home: num.optional(),
       failed: z.object(graded).optional(), documentId: docId.optional(),
     })).max(5000),
     documents: z.array(z.object({

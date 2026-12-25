@@ -108,7 +108,7 @@ function Detail({ f, same, go, wide, owners, reload, view, locked }: { f: Findin
         <>
           {f.comment ? <p>{f.comment}</p> : <p className="text-soft">{f.verdict === "PENDING" ? "Not assessed yet." : "No comment."}</p>}
           {f.gap ? <div><h3 className="font-semibold">Gap</h3><p>{f.gap}</p></div> : null}
-          {same.length ? <p>The same failure also breaks {same.map((x, i) => <span key={x.id}>{i ? (i === same.length - 1 ? " and " : ", ") : ""}<button className="text-tyrian hover:underline" title={x.title} onClick={() => go("requirements", `&open=${x.id}`)}>{x.ref}</button></span>)}. Fix it once, then check them together.</p> : null}
+          {same.length ? <p>The same failure also breaks {same.map((x, i) => <span key={x.id}>{i ? (i === same.length - 1 ? " and " : ", ") : ""}<button className="text-tyrian hover:underline" title={x.title} onClick={() => go("requirements", `&open=${x.id}`)}>{x.ref}</button></span>)}. Fix it once: the follow-up below covers them all.</p> : null}
           {f.recommendation ? <div><h3 className="font-semibold">Recommended action</h3><p>{f.recommendation}</p></div> : null}
           {f.evidence.length ? <div><h3 className="mb-1.5 font-semibold">Evidence</h3><Quotes list={f.evidence} view={view} /></div> : null}
           {needsAction(f.verdict) ? <ActionForm key={JSON.stringify(f.action)} f={f} owners={owners} reload={reload} locked={locked} /> : null}
