@@ -65,7 +65,7 @@ const Copy = z.object({
   }),
   texts: z.record(docId, z.array(z.object({
     locator: text(300), text: z.string().max(200_000),
-    head: z.array(text(2000)).max(20_000).optional(), cells: z.array(z.tuple([num, z.array(text(100_000)).max(20_000)])).max(5000).optional(),
+    head: z.array(text(2000)).max(20_000).optional(), cells: z.array(z.tuple([num, z.array(text(100_000)).max(20_000)])).max(50_000).optional(),
   })).max(9_999)),
 });
 

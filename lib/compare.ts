@@ -12,7 +12,7 @@ export function sheetsIn(chunks: Chunk[]): Sheet[] {
   let open: Sheet | null = null;
   for (const c of chunks) {
     if (c.head) out.push((open = { documentId: c.document_id, file: c.name, sheet: c.locator.slice(0, -COUNTED.length - 2), head: c.head, rows: [], figures: c.text }));
-    else if (open && c.document_id === open.documentId && c.cells) for (const [n, cells] of c.cells) open.rows.push({ n, cells });
+    if (open && c.document_id === open.documentId && c.cells) for (const [n, cells] of c.cells) open.rows.push({ n, cells });
   }
   return out.filter((s) => s.rows.length);
 }

@@ -175,6 +175,48 @@ const htmlText = (html: string) => unescape(html
   .replace(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/g, (_, cell: string) => `${cell.replace(/<\/(p|li|h\d)>|<br ?\/>/g, " ").replace(/<[^>]+>/g, "").trim()} | `)
   .replace(/( \| )?<\/tr>/g, "\n").replace(/<\/(p|li|h\d|table)>/g, "\n\n").replace(/<br ?\/>/g, "\n").replace(/<[^>]+>/g, ""));
 
+const cellHtml = (html: string) => unescape(html.replace(/<\/(p|li|h\d)>|<br ?\/>/g, " ").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+
+/** The cells of one HTML table. A cell merged downwards holds for each row it covers; one merged sideways is a single value. */
+function gridOf(table: string): Row[] {
+  const rows: Row[] = [], below = new Map<number, { left: number; text: string }>();
+  for (const [i, tr] of [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].entries()) {
+    const cells: string[] = [];
+    const covered = () => { for (let b; (b = below.get(cells.length)); ) { if (--b.left <= 0) below.delete(cells.length); cells.push(b.text); } };
+    for (const [, attrs, inner] of tr[1].matchAll(/<t[dh]([^>]*)>([\s\S]*?)<\/t[dh]>/g)) {
+      covered();
+      const span = (k: string) => Math.min(100, Number(new RegExp(`${k}="(\\d+)"`).exec(attrs)?.[1] ?? 1));
+      const text = cellHtml(inner), down = span("rowspan");
+      for (let c = 0; c < span("colspan"); c++) {
+        if (down > 1) below.set(cells.length, { left: down - 1, text: c ? "" : text });
+        cells.push(c ? "" : text);
+      }
+    }
+    covered();
+    if (cells.some(Boolean)) rows.push({ n: i + 1, cells });
+  }
+  return rows;
+}
+
+/** Takes the registers out of a Word file, so their rows can be counted and compared like a spreadsheet's. */
+function wordTables(html: string): { html: string; parts: Part[] } {
+  const parts: Part[] = [];
+  let no = 0;
+  const shown = html.replace(/<table[^>]*>((?:(?!<table)[\s\S])*?)<\/table>/g, (whole, inner: string) => {
+    no++;
+    const grid = gridOf(inner), table = findTable(grid);
+    // Policies often open with a two-column box of details, such as owner and version. That is not a register.
+    if (!table || table.head.filter(Boolean).length < 3) return whole;
+    const cells = table.rows.map((r): [number, string[]] => [r.n, r.cells]);
+    parts.push(...split(tally(table), `table ${no}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head, cells })));
+    const row = (c: string[]) => `<tr>${table.head.map((h, i) => (h || c[i] ? `<td>${(c[i] || BLANK).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</td>` : "")).join("")}</tr>`;
+    const known = new Set(table.rows.map((r) => r.n));
+    // Titles and footnotes keep their own words, without blanks added.
+    return `<table>${grid.map((r) => (known.has(r.n) ? row(r.cells) : `<tr>${r.cells.filter(Boolean).map((c) => `<td>${c.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</td>`).join("")}</tr>`)).join("")}</table>`;
+  });
+  return { html: shown, parts };
+}
+
 /** Turns a library's complaint into something a person can act on. */
 export async function parseFile(...args: Parameters<typeof read>): ReturnType<typeof read> {
   try { return await read(...args); } catch (e) {
@@ -217,10 +259,10 @@ async function read(name: string, bytes: Buffer, kind: "auto" | "evidence" | "qu
     // Versions and approvals often sit only in the header or footer.
     const zip = await JSZip.loadAsync(bytes);
     const edges = await Promise.all(Object.keys(zip.files).filter((f) => /^word\/(header|footer)\d*\.xml$/.test(f)).sort().map(async (f) => xmlText(await zip.file(f)!.async("string"), "w")));
-    const parts = split(htmlText(value), "");
+    const tables = wordTables(value), parts = split(htmlText(tables.html), "");
     return {
       ...none, pages: 1,
-      parts: [...split([...new Set(edges.filter((e) => /\p{L}{3}/u.test(e)))].join("\n"), "header and footer"), ...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` }))],
+      parts: [...split([...new Set(edges.filter((e) => /\p{L}{3}/u.test(e)))].join("\n"), "header and footer"), ...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...tables.parts],
     };
   }
   if (ext === "pptx") {

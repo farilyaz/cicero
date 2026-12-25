@@ -55,3 +55,11 @@ test("a check that names something that isn't there is dropped", async () => {
   for (const c of [check({ a: 9 }), check({ b: 7 }), check({ b: 1 }), check({ match: [] }), check({ match: [{ a: "Nme", b: "User" }] }), check({ where: [w("b", "Role", "filled")] }),
     check({ where: [w("a", "Left", "before", ["whenever"])] }), check({ where: [w("b", "Status", "one_of")] }), check({ b: null, match: [], where: [w("b", "Status", "filled")] })]) assert.equal(compare(c, s, "2026-12-25"), null);
 });
+
+test("a table in a Word file can be matched with a spreadsheet", async () => {
+  const chunk = { id: 0, document_id: "0", name: "leavers.docx", locator: "table 1, all rows, counted by software", text: "", head: ["Name", "Left"], cells: [[2, ["Ann Smith", "2026-03-01"]], [3, ["Zed Oh", "2026-04-01"]], [4, ["Pat Doe", "2026-05-01"]]] as [number, string[]][] };
+  const accounts = (await parseFile("accounts.csv", Buffer.from("User,Status\nAnn Smith,Active\nZed Oh,Disabled\nBo Li,Active"), "evidence")).parts.map((p, i) => ({ ...p, id: i, document_id: "1", name: "accounts.csv" }));
+  const s = sheetsIn([chunk, ...accounts]);
+  assert.deepEqual(s.map((x) => [x.sheet, x.rows.length]), [["table 1", 3], ["Sheet1", 3]]);
+  assert.match(compare(check({ where: [w("b", "Status", "one_of", ["Active"])] }), s, "2026-12-25")!, /Result: 1 row has a matching row[\s\S]*Ann Smith/);
+});

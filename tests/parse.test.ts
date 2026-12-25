@@ -120,3 +120,35 @@ test("a cell merged over several rows counts for each of them", async () => {
   assert.match(t, /Server 2 \| Ann \| B/);
   assert.match(t, /Owner: filled in every row/);
 });
+
+/** A Word file with the given body. Cells may be text, "^" to continue the cell above, or [text, columns]. */
+async function word(blocks: (string | (string | [string, number])[][])[]) {
+  const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;"), p = (t: string) => `<w:p><w:r><w:t xml:space="preserve">${esc(t)}</w:t></w:r></w:p>`;
+  const body = blocks.map((b) => typeof b === "string" ? p(b) : `<w:tbl>${b.map((r, i) => `<w:tr>${r.map((c, k) => {
+    const [t, wide] = Array.isArray(c) ? c : [c, 1], merged = t === "^" ? "<w:vMerge/>" : b[i + 1]?.[k] === "^" ? '<w:vMerge w:val="restart"/>' : "";
+    return `<w:tc><w:tcPr>${wide > 1 ? `<w:gridSpan w:val="${wide}"/>` : ""}${merged}</w:tcPr>${p(t === "^" ? "" : t)}</w:tc>`;
+  }).join("")}</w:tr>`).join("")}</w:tbl>`).join("");
+  const zip = await JSZip.loadAsync(fixture("policy.docx")), xml = await zip.file("word/document.xml")!.async("string");
+  zip.file("word/document.xml", xml.replace(/<w:body>[\s\S]*<\/w:body>/, () => `<w:body>${body}</w:body>`));
+  return zip.generateAsync({ type: "nodebuffer" });
+}
+
+test("a register inside a Word file is checked like a spreadsheet", async () => {
+  const file = await word(["Asset register, owned by IT & Ops", [["Asset", "Owner", "Reviewed"], ["Laptop 1", "Ann", "2026-02-01"], ["Laptop 2", "", "2024-01-05"], ["Server <3>", "Bo", "Never"], ["Laptop 4", "Cy", "2026-03-01"], ["Laptop 5", "Cy", "2026-03-02"]], "End of the register."]);
+  const p = await parseFile("register.docx", file, "evidence"), t = textIn(p);
+  assert.match(t, /Asset register, owned by IT & Ops/); assert.match(t, /End of the register\./);
+  assert.match(t, /Laptop 2 \| \(blank\) \| 2024-01-05/); assert.match(t, /Server <3> \| Bo \| Never/);
+  assert.match(t, /\[table 1, all rows, counted by software\] Figures for the whole table: 5 records/);
+  assert.match(t, /Owner: blank in 1 \(row 3\)/); assert.match(t, /not a date in 1: “Never” \(row 4\)/);
+});
+
+test("merged cells in a Word table keep every value in its own column", async () => {
+  const t = textIn(await parseFile("m.docx", await word([[[["Servers and owners", 3]], ["Server", "Owner", "Site"], ["S1", "Ann", "Leeds"], ["S2", "^", "York"], ["S3", "Bo", "York"], ["S4", "", "Hull"]]]), "evidence"));
+  assert.match(t, /S2 \| Ann \| York/); assert.match(t, /S4 \| \(blank\) \| Hull/);
+  assert.match(t, /Owner: blank in 1 \(row 6\)/); assert.match(t, /4 records/);
+});
+
+test("a layout table in a Word file is left as it was", async () => {
+  const t = textIn(await parseFile("l.docx", await word([[["Document owner", "Head of IT"], ["Version", "4.1"], ["Approved by", "The Chief Executive"], ["Next review", ""], ["Class", "Internal"]], "Policy text."]), "evidence"));
+  assert.match(t, /Version \| 4\.1/); assert.doesNotMatch(t, /blank|counted/);
+});
