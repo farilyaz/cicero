@@ -142,9 +142,23 @@ export type Usage = { input: number; cached: number; output: number; cost: numbe
 export type Run = {
   status: "idle" | "running" | "done" | "stopped" | "failed";
   stages: Stage[]; startedAt: string; finishedAt: string; error: string; usage: Usage;
+  /** When the check before this one finished, which is what "prior" results date from. */
+  previous?: string;
 };
 export const emptyUsage: Usage = { input: 0, cached: 0, output: 0, cost: 0, calls: 0 };
 export const idleRun: Run = { status: "idle", stages: [], startedAt: "", finishedAt: "", error: "", usage: emptyUsage };
+
+const unmet: Verdict[] = ["NC_MAJOR", "NC_MINOR", "NE"];
+/** How the results moved since the check before. A gap that was ruled out was not closed, so it is counted by itself. */
+export function progress(findings: Finding[]) {
+  const seen = findings.filter((f) => f.prior && f.prior !== "PENDING" && f.verdict !== "PENDING"), was = (f: Finding) => unmet.includes(f.prior!), is = (f: Finding) => unmet.includes(f.verdict);
+  const worse = seen.filter((f) => is(f) && (!was(f) || (f.verdict === "NC_MAJOR" && f.prior !== "NC_MAJOR") || (f.verdict === "NC_MINOR" && f.prior === "NE")));
+  return {
+    compared: seen.length > 0, worse, closed: seen.filter((f) => was(f) && (f.verdict === "C" || f.verdict === "O")), excluded: seen.filter((f) => was(f) && f.verdict === "NA"),
+    open: seen.filter((f) => was(f) && is(f) && !worse.includes(f)),
+  };
+}
+export const progressNames = { closed: "Closed", worse: "New or worse", open: "Still open", excluded: "Now not applicable" } as const;
 
 export type Conclusion = { summary: string; strengths: string[]; priorities: string[] };
 

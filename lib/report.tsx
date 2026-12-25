@@ -4,7 +4,7 @@ import { Document, Font, Image, Page, Path, StyleSheet, Svg, Text, View, renderT
 import { standings } from "./editions.ts";
 import type { State } from "./audits.ts";
 import { getFramework } from "./frameworks/index.ts";
-import { closingTopics, countVerdicts, failures, openingTopics, outcomeOf, outcomes, verdicts, type Attendee, type Finding, type Outcome, type Verdict } from "./types.ts";
+import { closingTopics, countVerdicts, failures, openingTopics, outcomeOf, outcomes, verdicts, type Attendee, type Finding, type Outcome, type Verdict, progress, progressNames } from "./types.ts";
 
 const files = path.join(process.cwd(), "node_modules/@fontsource/caladea/files");
 for (const [family, subset] of [["Caladea", "latin"], ["CaladeaExt", "latin-ext"]])
@@ -115,6 +115,7 @@ const Todo = ({ f }: { f: Finding }) => (
 
 export async function renderReport({ audit, findings, documents, logos }: State): Promise<Buffer> {
   const old = standings(documents);
+  const moved = progress(findings);
   const fw = getFramework(audit.framework)!;
   const p = audit.profile;
   const standard = fw.kind === "iso" ? `${fw.name.replace("ISO/IEC", "ISO")} (${fw.system})` : fw.name;
@@ -235,6 +236,25 @@ export async function renderReport({ audit, findings, documents, logos }: State)
         </View>
         </View>
       </Page>
+
+      {moved.compared && audit.run.status === "done" ? (
+        <Page size="A4" style={s.page}>
+          <Chrome />
+          <Text style={s.h}>{`PROGRESS SINCE THE PREVIOUS CHECK${audit.run.previous ? ` (${date(audit.run.previous.slice(0, 10))})` : ""}`}</Text>
+          <Text style={{ border: line, padding: 6, marginBottom: 12 }}>{`Of ${moved.closed.length + moved.open.length + moved.excluded.length + moved.worse.filter((f) => f.prior === "NE" || f.prior === "NC_MINOR").length} requirements that were not met or not evidenced at the previous check, ${moved.closed.length} ${moved.closed.length === 1 ? "is" : "are"} now met. New or worse results: ${moved.worse.length}.`}</Text>
+          {(["closed", "worse", "open", "excluded"] as const).map((k) => { const same = moved[k].filter((f) => f.prior === f.verdict), rows = moved[k].filter((f) => f.prior !== f.verdict); return moved[k].length ? (
+            <Fragment key={k}>
+              <Text style={s.h2} minPresenceAhead={60}>{progressNames[k]} ({moved[k].length})</Text>
+              {rows.length ? <View>
+                <View style={s.head} fixed>{([["Ref", 62], ["Requirement", undefined], ["Before", 90], ["Now", 90]] as const).map(([h, w]) => <Cell key={h} w={w}><Text style={s.b}>{h}</Text></Cell>)}</View>
+                {rows.map((f) => <View key={f.id} style={s.row} wrap={false}><Cell w={62}><Text style={s.b}>{t(f.ref)}</Text></Cell><Cell>{t(f.title)}</Cell><Cell w={90}>{verdicts[f.prior!].label}</Cell><Cell w={90}><Text style={{ color: tone[f.verdict], fontWeight: 700 }}>{verdicts[f.verdict].label}</Text></Cell></View>)}
+              </View> : null}
+              {/* The register of findings gives these in full. */}
+              {same.length ? <Text style={{ marginTop: rows.length ? 6 : 0 }}>With the same result as before: {t(same.map((f) => f.ref).join(", "))}.</Text> : null}
+            </Fragment>
+          ) : null; })}
+        </Page>
+      ) : null}
 
       {problems.length + missing.length + better.length ? (
         <Page size="A4" style={s.page}>

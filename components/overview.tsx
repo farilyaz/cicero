@@ -1,6 +1,6 @@
 "use client";
 import { Check, Loader } from "lucide-react";
-import { failures, isOpen, isOverdue, needsAction, outcomeOf, outcomes, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
+import { failures, isOpen, isOverdue, needsAction, outcomeOf, outcomes, progress, progressNames, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
 import { Gather } from "./gather";
 import { Chip, ErrorNote, Mark, ResultBar } from "./marks";
 import { verdicts } from "@/lib/types";
@@ -15,6 +15,7 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
   // Only shown once a second run has something to compare with.
   const rank = { NC_MAJOR: 0, NC_MINOR: 1, NE: 1, PENDING: 1, O: 2, C: 3, NA: 3 };
   const changed = run.status === "done" ? findings.filter((f) => f.prior && f.prior !== "PENDING" && f.prior !== f.verdict).sort((a, b) => rank[a.verdict] - rank[b.verdict]) : [];
+  const moved = progress(findings);
   const problems = failures(findings);
   const sections = [...new Set(findings.map((f) => f.section))];
 
@@ -96,10 +97,14 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
         </section>
       ) : null}
 
-      {changed.length ? (
+      {moved.compared && run.status === "done" ? (
         <section>
-          <h2 className="mb-3 font-semibold">Changed since the last run</h2>
-          <ul className="divide-y divide-line border-y border-line text-sm">
+          <h2 className="font-semibold">Since the previous check{run.previous ? ` on ${new Date(run.previous).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : ""}</h2>
+          <dl className="mb-4 mt-2 flex flex-wrap gap-x-8 gap-y-2">
+            {(["closed", "worse", "open", "excluded"] as const).filter((k) => k !== "excluded" || moved.excluded.length).map((k) => <div key={k} className="flex items-baseline gap-2"><dt className="text-sm text-soft">{progressNames[k]}</dt><dd className={`text-lg font-semibold tabular-nums ${k === "worse" && moved.worse.length ? "text-fail" : k === "closed" && moved.closed.length ? "text-met" : ""}`}>{moved[k].length}</dd></div>)}
+          </dl>
+          {changed.length ? null : <p className="text-sm text-soft">No result has changed.</p>}
+          <ul className={`divide-y divide-line text-sm ${changed.length ? "border-y border-line" : ""}`}>
             {changed.slice(0, 12).map((f) => (
               <li key={f.id}><button onClick={() => go("requirements", `&open=${f.id}`)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-2 text-left hover:bg-wash">
                 <span className="w-16 shrink-0 text-soft">{f.ref}</span><span className="min-w-0 flex-1 basis-40">{f.title}</span>

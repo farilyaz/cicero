@@ -184,7 +184,7 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
     s.audit.conclusion = null;
     s.audit.requests = undefined;
     s.audit.run = {
-      status: "running", startedAt: new Date().toISOString(), finishedAt: "", error: "", usage: resume ? run.usage : { ...emptyUsage },
+      status: "running", startedAt: new Date().toISOString(), finishedAt: "", error: "", usage: resume ? run.usage : { ...emptyUsage }, previous: resume ? run.previous : run.finishedAt || undefined,
       // Files may have been added since, so every stage looks again for work it has not done.
       stages: resume ? run.stages.map((x) => ({ ...x, status: "waiting" as const })) : stageKeys.map((key) => ({ key, status: "waiting", done: 0, total: 0 })),
     };

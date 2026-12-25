@@ -8,7 +8,7 @@ import { renderChunks, searcher } from "./evidence.ts";
 import { frameworks, getFramework } from "./frameworks/index.ts";
 import { addUsage, UserError, client, explain, modelId } from "./llm.ts";
 import { metered } from "./spend.ts";
-import { auditTypes, closingTopics, countVerdicts, openingTopics, outcomeOf, outcomes, profileFields, stillNeeded, verdicts, type Finding, type Verdict } from "./types.ts";
+import { auditTypes, closingTopics, countVerdicts, openingTopics, outcomeOf, outcomes, profileFields, progress, stillNeeded, verdicts, type Finding, type Verdict } from "./types.ts";
 
 export type AssistantEvent =
   | { type: "text"; text: string }
@@ -23,7 +23,7 @@ export type AssistantEvent =
 type Send = (e: AssistantEvent) => void;
 const auditId = z.string().describe("Audit id, from the page or list_audits");
 const verdictKeys = Object.keys(verdicts).filter((v) => v !== "PENDING") as [Verdict, ...Verdict[]];
-const brief = (f: Finding) => ({ ref: f.ref, title: f.title, verdict: f.verdict, comment: f.comment, gap: f.gap, recommendation: f.recommendation, set_by: f.source, action: f.action, evidence: f.evidence.map((e) => `${e.document}, ${e.locator}: ${e.quote}`) });
+const brief = (f: Finding) => ({ ref: f.ref, title: f.title, verdict: f.verdict, comment: f.comment, gap: f.gap, recommendation: f.recommendation, set_by: f.source, result_at_previous_check: f.prior && f.prior !== "PENDING" ? f.prior : undefined, action: f.action, evidence: f.evidence.map((e) => `${e.document}, ${e.locator}: ${e.quote}`) });
 const byRefs = async (id: string, refs: string[]) => {
   if (!refs.length || refs.length > 150) throw new UserError("Name between 1 and 150 requirements.");
   const norm = (s: string) => s.toLowerCase().replace(/^annex\s*/, "").replace(/\s/g, ""), { findings } = (await store.load(id)).data;
@@ -51,10 +51,11 @@ const tools = {
     (await store.listAudits()).map((a) => ({ id: a.id, company: a.company, standard: getFramework(a.framework)!.name, type: a.auditType, run: a.status, counts: a.counts, outcome: outcomes[outcomeOf(a.counts)].title }))),
   get_audit: tool("Get one audit: details, documents, counts, conclusion, progress, and still_needed: the documents and records the company has yet to send. Before the first run, usual_documents lists what companies normally upload for this standard.", z.object({ audit_id: auditId }), () => null, async ({ audit_id }) => {
     const d = await store.getDetail(audit_id);
-    return { ...d.audit, requests: undefined, usual_documents: d.audit.run.status === "idle" ? toGather(d.audit.framework) : undefined, still_needed: stillNeeded(d.audit, d.findings).map((r) => ({ item: r.item, detail: r.detail, refs: r.findings.map((f) => f.ref) })), standard: getFramework(d.audit.framework)!.name, counts: countVerdicts(d.findings), outcome: outcomes[outcomeOf(countVerdicts(d.findings))], documents: d.documents.map(({ id, name, docType, summary, status, error, questions, standing }) => ({ id, name, docType, summary, status, error, questions, version_note: standing && `${standingNote(standing)}; see also ${standing.of}` })) };
+    const p = progress(d.findings), refs = (l: Finding[]) => l.map((f) => f.ref);
+    return { ...d.audit, requests: undefined, since_previous_check: p.compared && d.audit.run.status === "done" ? { date: d.audit.run.previous?.slice(0, 10), closed: refs(p.closed), new_or_worse: refs(p.worse), still_open: refs(p.open), now_not_applicable: refs(p.excluded) } : undefined, usual_documents: d.audit.run.status === "idle" ? toGather(d.audit.framework) : undefined, still_needed: stillNeeded(d.audit, d.findings).map((r) => ({ item: r.item, detail: r.detail, refs: r.findings.map((f) => f.ref) })), standard: getFramework(d.audit.framework)!.name, counts: countVerdicts(d.findings), outcome: outcomes[outcomeOf(countVerdicts(d.findings))], documents: d.documents.map(({ id, name, docType, summary, status, error, questions, standing }) => ({ id, name, docType, summary, status, error, questions, version_note: standing && `${standingNote(standing)}; see also ${standing.of}` })) };
   }),
   list_findings: tool("List findings, optionally only certain verdicts.", z.object({ audit_id: auditId, verdicts: z.array(z.enum(verdictKeys)).nullable() }), () => "Read the findings", async ({ audit_id, verdicts: v }) =>
-    (await store.load(audit_id)).data.findings.filter((f) => !v?.length || v.includes(f.verdict as (typeof v)[number])).map((f) => ({ ref: f.ref, title: f.title, verdict: f.verdict, gap: f.gap || f.comment.slice(0, 160), action: f.action }))),
+    (await store.load(audit_id)).data.findings.filter((f) => !v?.length || v.includes(f.verdict as (typeof v)[number])).map((f) => ({ ref: f.ref, title: f.title, verdict: f.verdict, previously: f.prior && f.prior !== "PENDING" && f.prior !== f.verdict ? f.prior : undefined, gap: f.gap || f.comment.slice(0, 160), action: f.action }))),
   get_finding: tool("Get one requirement in full, with its evidence.", z.object({ audit_id: auditId, ref: z.string() }), (a) => `Read ${a.ref}`, async (a) => { const f = await byRef(a.audit_id, a.ref); return { question: f.question, ...brief(f) }; }),
   search_documents: tool("Search the text of the uploaded documents.", z.object({ audit_id: auditId, query: z.string() }), (a) => `Searched documents for “${a.query}”`, async (a) =>
     renderChunks(searcher(await store.allText((await store.load(a.audit_id)).data))(a.query, 8)) || "Nothing found."),

@@ -139,6 +139,12 @@ test("checking only the gaps keeps passes, unless their file is gone", async () 
   assert.equal(by("5.2").updatedAt, kept, "a pass is not judged again");
   assert.deepEqual([by("A.8.5").prior, by("A.8.5").verdict], ["NE", "O"], "a new file closes a gap");
   assert.deepEqual([by("A.8.13").prior, by("A.8.13").verdict], ["C", "NE"], "a pass falls when its file is removed");
+  const { progress } = await import("../lib/types.ts"), moved = progress(s.findings), refs = (l: typeof s.findings) => l.map((f) => f.ref);
+  assert.ok(refs(moved.closed).includes("A.8.5") && refs(moved.worse).includes("A.8.13") && moved.open.length > 50);
+  assert.equal(moved.closed.length + moved.worse.length + moved.open.length + moved.excluded.length, new Set([...moved.closed, ...moved.worse, ...moved.open, ...moved.excluded]).size, "each requirement is counted once");
+  assert.match(s.audit.run.previous!, /^\d{4}-/); assert.ok(s.audit.run.previous! < s.audit.run.finishedAt);
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await out.findingsWorkbook(s) as never);
+  assert.equal(wb.getWorksheet("All requirements")!.getRow(1).getCell(8).value, "Result at the previous check");
   assert.equal(mock.state.bodies.filter((b: { text?: { format: { name: string } } }) => b.text?.format.name === "reading").length, 1, "only the new file is read");
 });
 
@@ -541,4 +547,13 @@ test("files added together are stored together, and each can still go on its own
   assert.equal(fs.readdirSync(at).filter((f) => f.includes(s.documents[1].pack!)).length, 0, "the last one takes the stored text with it");
   await store.deleteAudit(back.id);
   assert.deepEqual(fs.readdirSync(path.join(dir, "audits", back.id), { recursive: true }).filter((f) => String(f).endsWith(".json")), []);
+});
+
+test("progress tells a closed gap from one that was ruled out, and a new failure from an old one", async () => {
+  const { progress } = await import("../lib/types.ts");
+  const f = (prior: string | undefined, verdict: string) => ({ prior, verdict, ref: `${prior}>${verdict}` }) as never;
+  const p = progress([f("NE", "C"), f("NC_MAJOR", "O"), f("NC_MINOR", "NA"), f("NE", "NC_MINOR"), f("C", "NE"), f("NC_MINOR", "NC_MAJOR"), f("NC_MAJOR", "NC_MINOR"), f("NC_MINOR", "NE"), f("C", "C"), f("C", "O"), f("PENDING", "NE"), f(undefined, "NE"), f("NE", "PENDING")]);
+  const refs = (l: { ref: string }[]) => l.map((x) => x.ref);
+  assert.deepEqual([refs(p.closed), refs(p.excluded), refs(p.worse), refs(p.open)], [["NE>C", "NC_MAJOR>O"], ["NC_MINOR>NA"], ["NE>NC_MINOR", "C>NE", "NC_MINOR>NC_MAJOR"], ["NC_MAJOR>NC_MINOR", "NC_MINOR>NE"]]);
+  assert.equal(progress([f("PENDING", "C")]).compared, false, "a first check has nothing to compare with");
 });

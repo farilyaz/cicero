@@ -106,6 +106,7 @@ try {
   assert.ok(events.some((e) => e.type === "action") && events.some((e) => e.type === "refresh") && events.at(-1).type === "done", JSON.stringify(events));
   await chat("start the audit, gaps only");
   await finish();
+  assert.match(await pdfText((await ok(`${at}/report`)).bytes), /PROGRESS SINCE THE PREVIOUS CHECK \(\d\d\/\d\d\/\d{4}\).*Still open/);
   await refused(/Type a message/, "/api/assistant", "POST", { message: " " });
 
   on("tampered requests");

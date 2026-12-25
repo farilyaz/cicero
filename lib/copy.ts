@@ -36,7 +36,7 @@ const Copy = z.object({
         autofilled: z.array(text(40)).max(60).default([]),
       }),
       run: z.object({
-        status: z.enum(["idle", "running", "done", "stopped", "failed"]), startedAt: at, finishedAt: at, error: text(2000),
+        status: z.enum(["idle", "running", "done", "stopped", "failed"]), startedAt: at, finishedAt: at, error: text(2000), previous: at.optional(),
         stages: z.array(z.object({ key: z.enum(stageKeys), status: z.enum(["waiting", "working", "done", "skipped"]), done: num, total: num })).max(stageKeys.length),
         usage: z.object({ input: num, cached: num, output: num, cost: z.number().min(0), calls: num }),
       }),

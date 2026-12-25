@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { State } from "./audits.ts";
-import { failures, stillNeeded, verdicts, type Evidence } from "./types.ts";
+import { failures, progress, stillNeeded, verdicts, type Evidence } from "./types.ts";
 
 const cite = (list: Evidence[]) => list.map((e) => `${e.document}, ${e.locator}: “${e.quote}”`).join("\n");
 // A leading apostrophe stops text such as "=HYPERLINK(...)" from running if the sheet is saved as CSV.
@@ -46,6 +46,7 @@ export async function findingsWorkbook(s: State): Promise<Buffer> {
   // One row for each problem, since it needs one fix.
   const problems = failures(s.findings), also = new Map(problems.map(([f, ...rest]) => [f.id, rest.map((x) => x.ref).join(", ")]));
   add("Corrective actions", [...problems.map(([f]) => f), ...s.findings.filter((f) => f.verdict === "NE" || f.verdict === "O")], ["Owner", "Due date", "Fixed on", "Also breaks", "Root cause"], (f) => [f.action?.owner ?? "", f.action?.due ?? "", f.action?.fixedOn ?? "", also.get(f.id) ?? ""]);
-  add("All requirements", s.findings, []);
+  const compared = progress(s.findings).compared;
+  add("All requirements", s.findings, compared ? ["Result at the previous check"] : [], (f) => (compared ? [f.prior ? verdicts[f.prior].label : ""] : []));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
