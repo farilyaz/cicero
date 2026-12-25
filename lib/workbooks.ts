@@ -43,7 +43,7 @@ const cellText = (cell: ExcelJS.Cell) => shown(cell.value, cell);
 const filled = (r: Row) => r.cells.filter(Boolean).length;
 
 /** The filled rows of a sheet. A heading in two rows, with a group name over several columns, becomes one row. */
-function rowsOf(ws: ExcelJS.Worksheet): Row[] {
+export function rowsOf(ws: ExcelJS.Worksheet): Row[] {
   const rows: Row[] = [];
   // One value far to the right makes every row that wide.
   if (ws.columnCount > 2000 && ws.actualColumnCount) {

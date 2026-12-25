@@ -1,11 +1,17 @@
-/** Reads a saved email (.eml): who wrote to whom and when, and what it says. */
+/** Reads a saved email (.eml): who wrote to whom and when, what it says and what came with it. Runs on the server and in the browser. */
 import { DAMAGED, Refused } from "./safe.ts";
 
-export type Email = { from: string; to: string; cc: string; date: string; subject: string; text: string; html: string; attachments: string[] };
+export type Email = { from: string; to: string; cc: string; date: string; subject: string; text: string; html: string; attachments: string[]; /** The same attachments, unpacked only when read. */ files: { name: string; read: () => Uint8Array<ArrayBuffer> }[] };
 type Part = { type: string; params: Record<string, string>; headers: Map<string, string>; body: string };
 
+/** One character for each byte, and back. */
+const chars = (b: Uint8Array) => { let out = ""; for (let i = 0; i < b.length; i += 8192) out += String.fromCharCode(...b.subarray(i, i + 8192)); return out; };
+const bytesOf = (s: string) => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; };
+const from64 = (s: string) => { const clean = s.replace(/[^A-Za-z\d+/]/g, ""); return bytesOf(atob(clean.length % 4 === 1 ? clean.slice(0, -1) : clean)); };
+const join = (all: Uint8Array[]) => { const out = new Uint8Array(all.reduce((n, b) => n + b.length, 0)); let at = 0; for (const b of all) { out.set(b, at); at += b.length; } return out; };
+
 const decoder = (charset = "utf-8") => { try { return new TextDecoder(charset); } catch { return new TextDecoder("windows-1252"); } };
-const say = (bytes: Buffer, charset?: string) => {
+const say = (bytes: Uint8Array, charset?: string) => {
   // Plenty of programs name the wrong character set, or none.
   if (!charset || /^(utf-?8|us-ascii)$/i.test(charset)) { try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("windows-1252").decode(bytes); } }
   return decoder(charset).decode(bytes);
@@ -19,18 +25,18 @@ function settings(s: string): string[] {
   for (let i = 0; i < s.length && out.length < 50; i++) if (s[i] === '"') quoted = !quoted; else if (s[i] === ";" && !quoted) { out.push(s.slice(from, i)); from = i + 1; }
   return [...out, s.slice(from)];
 }
-const unquote = (s: string) => Buffer.from(trimLines(s).replace(/=\r?\n/g, "").replace(/=([\da-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))), "latin1");
+const unquote = (s: string) => bytesOf(trimLines(s).replace(/=\r?\n/g, "").replace(/=([\da-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))));
 
 /** Words such as =?utf-8?Q?R=C3=A9sum=C3=A9?= in a heading. */
 const words = (s: string) => {
   const joined = s.replace(/(=\?[^?]+\?[bq]\?[^?]*\?=)\s+(?==\?)/gi, "$1");
   // One letter can be spread over two neighbouring words, so those are decoded together.
   const done = joined.replace(/(?:=\?[^?]+\?[bq]\?[^?]*\?=)+/gi, (run) => {
-    const all = [...run.matchAll(/=\?([^?*]+)[^?]*\?([bq])\?([^?]*)\?=/gi)].map((m) => ({ set: m[1], bytes: m[2].toLowerCase() === "b" ? Buffer.from(m[3], "base64") : unquote(m[3].replace(/_/g, " ").replace(/ /g, "=20")) }));
-    return all.every((w) => w.set.toLowerCase() === all[0].set.toLowerCase()) ? say(Buffer.concat(all.map((w) => w.bytes)), all[0].set) : all.map((w) => say(w.bytes, w.set)).join("");
+    const all = [...run.matchAll(/=\?([^?*]+)[^?]*\?([bq])\?([^?]*)\?=/gi)].map((m) => ({ set: m[1], bytes: m[2].toLowerCase() === "b" ? from64(m[3]) : unquote(m[3].replace(/_/g, " ").replace(/ /g, "=20")) }));
+    return all.every((w) => w.set.toLowerCase() === all[0].set.toLowerCase()) ? say(join(all.map((w) => w.bytes)), all[0].set) : all.map((w) => say(w.bytes, w.set)).join("");
   });
   // Without such marks, letters beyond plain English are nearly always UTF-8.
-  return (/[\x80-\xff]/.test(done) && done === joined && !/[^\x00-\xff]/.test(done) ? say(Buffer.from(done, "latin1")) : done).replace(/\s+/g, " ").trim();
+  return (/[\x80-\xff]/.test(done) && done === joined && !/[^\x00-\xff]/.test(done) ? say(bytesOf(done)) : done).replace(/\s+/g, " ").trim();
 };
 
 function partOf(raw: string): Part {
@@ -48,16 +54,17 @@ function partOf(raw: string): Part {
   return { type: type.trim().toLowerCase(), params, headers, body: gap ? raw.slice(gap.index + gap[0].length) : "" };
 }
 
-const bodyOf = (p: Part) => {
+const contentOf = (p: Part) => {
   const how = (p.headers.get("content-transfer-encoding") ?? "").trim().toLowerCase();
-  return say(how === "base64" ? Buffer.from(p.body, "base64") : how === "quoted-printable" ? unquote(p.body) : Buffer.from(p.body, "latin1"), p.params.charset);
+  return how === "base64" ? from64(p.body) : how === "quoted-printable" ? unquote(p.body) : bytesOf(p.body);
 };
+const bodyOf = (p: Part) => say(contentOf(p), p.params.charset);
 
-export function readEmail(bytes: Buffer): Email {
+export function readEmail(bytes: Uint8Array): Email {
   // One character for each byte, so nothing is lost before each part's own character set is known.
-  const root = partOf(bytes.toString("latin1").replace(/^\s*From [^\n]*\n/, "").replace(/^\s+/, "")), h = (k: string) => words(root.headers.get(k) ?? "");
+  const root = partOf(chars(bytes).replace(/^\s*From [^\n]*\n/, "").replace(/^\s+/, "")), h = (k: string) => words(root.headers.get(k) ?? "");
   if (!root.headers.has("from") && !root.headers.has("subject")) throw new Refused(DAMAGED);
-  const out: Email = { from: h("from"), to: h("to"), cc: h("cc"), date: h("date"), subject: h("subject"), text: "", html: "", attachments: [] };
+  const out: Email = { from: h("from"), to: h("to"), cc: h("cc"), date: h("date"), subject: h("subject"), text: "", html: "", attachments: [], files: [] }, found: { name: string; part: Part; cid: string }[] = [];
   const at = new Date(out.date);
   if (out.date && !Number.isNaN(+at)) {
     // The day as the sender saw it, not as it was in London.
@@ -70,13 +77,18 @@ export function readEmail(bytes: Buffer): Email {
       const mark = `--${p.params.boundary}`, pieces = `\n${p.body}`.split(/\r?\n(?=--)/).reduce<string[]>((all, s) => { if (s.startsWith(mark) || s.startsWith(`\n${mark}`)) all.push(s); else if (all.length) all[all.length - 1] += `\n${s}`; return all; }, []);
       for (const s of pieces) { const rest = s.replace(/^\n/, "").slice(mark.length); if (!rest.startsWith("--")) walk(partOf(rest.replace(/^[ \t]*\r?\n/, "")), depth + 1); }
     } else if (p.type === "message/rfc822") {
-      const inner = partOf(p.body); out.attachments.push(name || words(inner.headers.get("subject") ?? "") || "an email");
+      const inner = partOf(p.body); found.push({ name: (name || words(inner.headers.get("subject") ?? "") || "an email").replace(/(?:\.eml)?$/i, ".eml"), part: p, cid: "" });
     } else if (attached || (name && !p.type.startsWith("text/"))) {
       // Logos in a signature are pictures inside the message, not something that was sent along.
-      if (attached || !p.headers.has("content-id")) out.attachments.push(name || "a file without a name");
+      const cid = p.type.startsWith("image/") ? (p.headers.get("content-id") ?? "").replace(/[<>\s]/g, "") : "";
+      if (attached || !p.headers.has("content-id")) found.push({ name: name || "a file without a name", part: p, cid });
     } else if (p.type === "text/plain") out.text += (out.text ? "\n\n" : "") + bodyOf(p).trim();
     else if (p.type === "text/html") out.html += bodyOf(p);
   };
   walk(root, 0);
+  for (const { name, part, cid } of found) {
+    if (cid && out.html.includes(`cid:${cid}`)) continue; // Outlook sends the logos in a signature as attachments
+    out.attachments.push(name); out.files.push({ name, read: () => contentOf(part) });
+  }
   return out;
 }

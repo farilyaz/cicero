@@ -35,7 +35,8 @@ const mail = `From: =?utf-8?Q?Zo=C3=AB_M=C3=BCller?= <z@example.com>\r\nTo: Ann 
 test("an email keeps who, when and what, and its attachments are named", async () => {
   const p = await parseFile("a.eml", Buffer.from(mail), "auto");
   assert.equal(p.parts[0].text, "From: Zoë Müller <z@example.com>\nTo: Ann <a@example.com>\nSent: 2026-02-03 23:30\nSubject: Access review\nAttachments: Q1.pdf\n\nI approve the review of Q1.");
-  assert.match(p.note!, /came with a file that Cicero has not read: Q1\.pdf/);
+  assert.equal(p.note, "", "the page uploads the attachment by itself");
+  assert.match((await parseFile("a.eml", Buffer.from(mail.replaceAll("Q1.pdf", "call.mp4")), "auto")).note!, /came with a file that Cicero can’t read: call\.mp4/);
   assert.throws(() => readEmail(Buffer.from("just some words")), /damaged/);
   await assert.rejects(parseFile("a.msg", Buffer.from("x"), "auto"), /Save the email as \.eml/);
 });
@@ -56,4 +57,35 @@ test("a page in an older character set, and a file with tabs", async () => {
 test("versions of one name in two folders keep their folder's name", async () => {
   const { files } = await unpack(await drop("in.zip", await zip({ "Acme/Agreement v1.txt": "a", "Beta/Agreement v2.txt": "b", "Policies/Access v1.txt": "c", "Policies/Access v2.txt": "d" })));
   assert.deepEqual(files.map((f) => f.name).sort(), ["Access v1.txt", "Access v2.txt", "Acme - Agreement v1.txt", "Beta - Agreement v2.txt"]);
+});
+
+const every = Uint8Array.from({ length: 256 }, (_, i) => i), b64 = (b: Uint8Array | string) => Buffer.from(b).toString("base64").replace(/.{76}/g, "$&\r\n");
+type Attached = { name: string; body: Uint8Array | string; type?: string; more?: string };
+const letter = (subject: string, files: Attached[], html = "") => `From: a@example.com\r\nSubject: ${subject}\r\nContent-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/${html ? "html" : "plain"}\r\n\r\n${html || "Approved."}\r\n${files.map((f) => `--b\r\nContent-Type: ${f.type ?? "application/octet-stream"}\r\n${f.type === "message/rfc822" ? `\r\n${f.body}` : `Content-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename="${f.name}"\r\n${f.more ?? ""}\r\n${b64(f.body)}`}\r\n`).join("")}--b--\r\n`;
+test("files attached to an email are read too, down to the last byte", async () => {
+  const r = await unpack(drop("Approval.eml", letter("Approval", [{ name: "Policy.pdf", body: every }, { name: "../../evil.txt", body: "x" }, { name: "clip.mp4", body: "x" }, { name: "smime.p7s", body: "x" }])));
+  assert.deepEqual(r.files.map((f) => f.name), ["Approval.eml", "Policy.pdf", "evil.txt"]);
+  assert.deepEqual(new Uint8Array(await r.files[1].arrayBuffer()), every);
+  assert.deepEqual(r.problems, ["Cicero can’t read this type of file, so it was left out: clip.mp4."]);
+});
+test("a file that travels with every reply is kept once", async () => {
+  const policy = { name: "Policy.pdf", body: every };
+  const r = await unpack(drop("mail.zip", await zip({ "one.eml": letter("One", [policy]), "two.eml": letter("Two", [policy, { name: "Log.csv", body: "a,b" }]), "Our policy.pdf": every })));
+  assert.deepEqual(r.files.map((f) => f.name).sort(), ["Log.csv", "Our policy.pdf", "one.eml", "two.eml"]);
+  const two = await unpack(drop("mail.zip", await zip({ "one.eml": letter("One", [policy]), "two.eml": letter("Two", [{ name: "Policy.pdf", body: "another" }]) })));
+  assert.deepEqual(two.files.map((f) => f.name).sort(), ["one - Policy.pdf", "one.eml", "two - Policy.pdf", "two.eml"]);
+});
+test("a forwarded email and a ZIP file in an email are opened, but not without end", async () => {
+  const inner = letter("Old thread", [{ name: "Record.txt", body: "kept" }]).replaceAll("--b", "--c").replace('"b"', '"c"');
+  const r = await unpack(drop("fw.eml", letter("Fw", [{ name: "", type: "message/rfc822", body: inner }, { name: "logs.zip", body: await zip({ "Log.txt": "log" }) }])));
+  assert.deepEqual(r.files.map((f) => f.name).sort(), ["Log.txt", "Old thread.eml", "Record.txt", "fw.eml"]);
+  let deep = letter("0", [{ name: "end.txt", body: "x" }]);
+  for (let i = 1; i < 9; i++) deep = letter(`${i}`, [{ name: `${i}.eml`, body: deep }]);
+  assert.ok((await unpack(drop("deep.eml", deep))).files.length < 6);
+  assert.deepEqual((await unpack(drop("bad.eml", "no headings here"))).files.map((f) => f.name), ["bad.eml"]);
+});
+test("logos in a signature are not taken for evidence", async () => {
+  const logo = { name: "image001.png", body: every, type: "image/png", more: "Content-ID: <image001.png@01>\r\n" };
+  const r = await unpack(drop("a.eml", letter("Hi", [logo, { ...logo, name: "screenshot.png", more: "Content-ID: <other@01>\r\n" }], '<p>Hi</p><img src="cid:image001.png@01">')));
+  assert.deepEqual(r.files.map((f) => f.name), ["a.eml", "screenshot.png"]);
 });

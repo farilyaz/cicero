@@ -1,5 +1,6 @@
 /** Turns what a person drops on the page, such as a folder or a ZIP file, into single files. Runs in the browser. */
 
+import { readEmail } from "./email.ts";
 import { stem } from "./editions.ts";
 
 export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "tsv", "txt", "md", "pptx", "eml", "html", "htm", "png", "jpg", "jpeg", "webp"];
@@ -7,13 +8,13 @@ export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "tsv", "txt", "md
 const explained = ["doc", "xls", "ppt", "msg"];
 const MOST = 300, LARGEST = 30 * 1024 * 1024, TOTAL = 500 * 1024 * 1024;
 
-type Found = { path: string; size: number; read: () => Promise<Blob> };
+type Found = { path: string; size: number; read: () => Promise<Blob>; /** Came with an email. */ attached?: boolean };
 export type Unpacked = { files: File[]; /** Files left out, in words for the person. */ problems: string[] };
 
 const base = (path: string) => path.split("/").pop()!;
 const ext = (path: string) => (base(path).includes(".") ? base(path).split(".").pop()!.toLowerCase() : "");
 /** Files that Windows, macOS and Office leave behind. Nobody means to send them. */
-const litter = (path: string) => path.split("/").some((p) => p.startsWith(".") || p.startsWith("~$") || p === "__MACOSX") || /^(thumbs\.db|desktop\.ini)$/i.test(base(path));
+const litter = (path: string) => path.split("/").some((p) => p.startsWith(".") || p.startsWith("~$") || p === "__MACOSX") || /^(thumbs\.db|desktop\.ini|smime\.p7s|winmail\.dat)$/i.test(base(path));
 const some = (names: string[]) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 
 async function open(zip: Blob, at: string, depth: number, problems: string[]): Promise<Found[]> {
@@ -31,10 +32,25 @@ async function open(zip: Blob, at: string, depth: number, problems: string[]): P
   return spread(inside, depth + 1, problems);
 }
 
+/** An email often only says "approved", while the file attached to it is what was approved. */
+async function attachments(f: Found): Promise<Found[]> {
+  try {
+    return readEmail(new Uint8Array(await (await f.read()).arrayBuffer())).files.map(({ name, read }) => {
+      const bytes = read();
+      return { path: `${f.path.replace(/\.eml$/i, "")}/${name.replace(/[\\/]/g, "-").replace(/^[.\s-]+/, "") || "file"}`, size: bytes.length, read: async () => new Blob([bytes]), attached: true };
+    });
+  } catch { return []; } // the server says what is wrong with the email itself
+}
+
 async function spread(found: Found[], depth: number, problems: string[]): Promise<Found[]> {
   const out: Found[] = [];
   for (const f of found) {
     if (litter(f.path)) continue;
+    if (ext(f.path) === "eml") {
+      out.push(f);
+      if (f.size <= LARGEST && depth <= 2) out.push(...await spread(await attachments(f), depth + 1, problems));
+      continue;
+    }
     if (ext(f.path) !== "zip") { out.push(f); continue; }
     if (depth > 2 || f.size > TOTAL) { problems.push(`${base(f.path)}: Unpack this ZIP file first, then upload the files.`); continue; }
     out.push(...await open(await f.read(), f.path, depth, problems));
@@ -51,12 +67,20 @@ export async function unpack(found: Found[]): Promise<Unpacked> {
   if (!readable.length && !problems.length) problems.push("No files were found in there.");
   // "Agreement v1" and "Agreement v2" in two folders may be with two suppliers, so a version number does not make a name its own.
   const key = (path: string) => stem(base(path)) || base(path).toLowerCase(), folderOf = (path: string) => path.split("/").slice(0, -1).join("/"), seen = new Map<string, Set<string>>();
-  for (const f of readable) seen.set(key(f.path), (seen.get(key(f.path)) ?? new Set()).add(folderOf(f.path)));
-  for (const f of readable) {
+  for (const f of readable) if (!f.attached) seen.set(key(f.path), (seen.get(key(f.path)) ?? new Set()).add(folderOf(f.path)));
+  /** The same file often travels with every reply, and may be here in its own right. */
+  const sizes = new Map<number, Uint8Array[]>();
+  const twice = async (b: Blob) => {
+    const bytes = new Uint8Array(await b.arrayBuffer()), others = sizes.get(b.size) ?? [], same = others.some((o) => o.every((x, i) => x === bytes[i]));
+    if (!same) sizes.set(b.size, [...others, bytes]);
+    return same;
+  };
+  const mailed = new Set(readable.filter((f) => f.attached).map((f) => f.size));
+  for (const f of [...readable.filter((x) => !x.attached), ...readable.filter((x) => x.attached)]) {
     if (f.size > LARGEST) { problems.push(`${base(f.path)}: Files must be smaller than 30 MB.`); continue; }
     // Two folders can each hold a "Report.pdf". The folder's name tells them apart.
-    const folder = f.path.split("/").slice(-2, -1)[0], name = seen.get(key(f.path))!.size > 1 && folder ? `${folder} - ${base(f.path)}` : base(f.path);
-    try { files.push(new File([await f.read()], name)); } catch { problems.push(`${base(f.path)}: This file could not be unpacked.`); }
+    const folder = f.path.split("/").slice(-2, -1)[0], shared = f.attached ? readable.some((x) => x !== f && base(x.path).toLowerCase() === base(f.path).toLowerCase()) : seen.get(key(f.path))!.size > 1, name = shared && folder ? `${folder} - ${base(f.path)}` : base(f.path);
+    try { const body = await f.read(); if (mailed.has(body.size) && (await twice(body)) && f.attached) continue; files.push(new File([body], name)); } catch { problems.push(`${base(f.path)}: This file could not be unpacked.`); }
   }
   return { files, problems };
 }

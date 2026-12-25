@@ -83,3 +83,11 @@ test("the lists behind a question sheet's menus are not reported as hidden conte
   assert.equal(p.kind, "questionnaire");
   assert.equal(p.note, "Hidden in this file, but read by Cicero: 1 row on “Sheet”.");
 });
+test("hidden sheets that ask questions of their own are mentioned", async () => {
+  const p = await read((ws, wb) => {
+    ws.addRows([["No.", "Question", "Answer"], ["1", "Do you review access every quarter?", "Yes"], ["2", "Do you test your backups?", "Yes"]]);
+    const more = wb.addWorksheet("Part 2"); more.state = "hidden"; more.addRows([["No.", "Question", "Answer"], ["1", "Is data encrypted?", ""], ["2", "Do you log access?", ""], ["3", "Are leavers removed?", ""]]);
+  });
+  assert.equal(p.questions.length, 2);
+  assert.match(p.note!, /^The hidden sheet “Part 2” also seems to hold questions, which were left out\./);
+});

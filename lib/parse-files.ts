@@ -8,8 +8,9 @@ import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
 import { joinMarks, showMarkup } from "./word.ts";
 import { readEmail } from "./email.ts";
 import { DAMAGED, Refused, checkSize, sound } from "./safe.ts";
+import { accepted } from "./unpack.ts";
 import { tidy } from "./web-page.ts";
-import { blocksOf, findQuestions, hiddenNote, questionsIn, type ParsedQuestion } from "./workbooks.ts";
+import { blocksOf, findQuestions, hiddenNote, questionsIn, rowsOf, type ParsedQuestion } from "./workbooks.ts";
 
 export type Part = {
   locator: string; text: string;
@@ -223,6 +224,12 @@ export async function parseFile(...args: Parameters<typeof read>): ReturnType<ty
   }
 }
 
+/** A hidden sheet usually holds the choices of a menu. When it reads like questions, someone should know that they were left out. */
+function unasked(wb: ExcelJS.Workbook): string {
+  const names = wb.worksheets.filter((ws) => ws.state && ws.state !== "visible").filter((ws) => { const q = questionsIn(rowsOf(ws), ws.name).questions; return q.length >= 3 && isAsking(q); }).map((ws) => `“${ws.name}”`), one = names.length === 1;
+  return names.length ? `The hidden ${one ? "sheet" : "sheets"} ${names.slice(0, 5).join(", ")}${names.length > 5 ? " and others" : ""} also ${one ? "seems" : "seem"} to hold questions, which were left out. If they matter, unhide ${one ? "it" : "them"} in Excel and upload the file again.` : "";
+}
+
 async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & { kind: "evidence" | "questionnaire" }> {
   const ext = extOf(name);
   const none = { questions: [], scanned: [], kind: "evidence" as const };
@@ -230,7 +237,7 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
   if (ext === "xlsx" || ext === "xlsm" || ext === "csv" || ext === "tsv") {
     const wb = await loadWorkbook(bytes, ext);
     const questions = kind === "evidence" ? [] : findQuestions(wb);
-    if (questions.length && (kind === "questionnaire" || isAsking(questions))) return { note: hiddenNote(wb, false), parts: answered(questions), pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
+    if (questions.length && (kind === "questionnaire" || isAsking(questions))) return { note: [hiddenNote(wb, false), unasked(wb)].filter(Boolean).join(" "), parts: answered(questions), pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
     if (kind === "questionnaire") throw new Refused("No question column found. Give the column a heading such as “Question” or “Requirement”.");
     return { ...none, note: hiddenNote(wb, true), parts: sheetParts(wb), pages: wb.worksheets.length };
   }
@@ -289,9 +296,9 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     return { ...none, pages: 1, parts: [...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...counted] };
   }
   if (ext === "eml") {
-    const m = readEmail(bytes), n = m.attachments.length, body = m.text || htmlText(tidy(m.html));
+    const m = readEmail(bytes), lost = m.attachments.filter((a) => !accepted.includes(a.split(".").pop()!.toLowerCase()) && !/\.(zip|p7s|ics|vcf)$/i.test(a)), n = lost.length, body = m.text || htmlText(tidy(m.html));
     const head = [["From", m.from], ["To", m.to], ["Cc", m.cc], ["Sent", m.date], ["Subject", m.subject], ["Attachments", m.attachments.join(", ")]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n");
-    return { ...none, pages: 1, parts: split(`${head}\n\n${body}`, "email"), note: n ? `This email came with ${n === 1 ? "a file" : `${n} files`} that Cicero has not read: ${m.attachments.slice(0, 5).join(", ")}${n > 5 ? " and others" : ""}. If ${n === 1 ? "it matters" : "they matter"}, save and upload ${n === 1 ? "it" : "them"} too.` : "" };
+    return { ...none, pages: 1, parts: split(`${head}\n\n${body}`, "email"), note: n ? `This email came with ${n === 1 ? "a file" : `${n} files`} that Cicero can’t read: ${lost.slice(0, 5).join(", ")}${n > 5 ? " and others" : ""}. If ${n === 1 ? "it matters" : "they matter"}, upload what ${n === 1 ? "it shows" : "they show"} in another form, such as a PDF.` : "" };
   }
   if (imageTypes[ext]) return { ...none, parts: [], pages: 1, scanned: [1] };
   if (ext === "msg") throw new Refused("Outlook .msg files can’t be read. Save the email as .eml or PDF and upload it again.");
