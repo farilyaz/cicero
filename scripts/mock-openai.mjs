@@ -24,6 +24,10 @@ function judge(input, state) {
 
 function structured(name, input, state) {
   if (name === "judgement") return judge(input, state);
+  if (name === "homes") {
+    const ids = new Map([...input.matchAll(/^id (\d+) \| (\S+)/gm)].map((m) => [m[2], +m[1]]));
+    return { findings: [...ids].map(([ref, id]) => { const h = state.homes?.[ref]; return { id, failure: "", asked: h?.asked ?? "", home: ids.get(h?.home) ?? id }; }) };
+  }
   if (name === "comparisons") return { pairs: [], checks: [], ...state.plan };
   if (name === "reading") {
     const policy = input.includes("employs 84 people");

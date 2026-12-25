@@ -89,6 +89,14 @@ const Answers = z.object({
     evidence: z.array(z.object({ source: z.number(), quote: z.string() })),
   })),
 });
+const Homes = z.object({
+  findings: z.array(z.object({
+    id: z.number().int(),
+    failure: z.string().describe("What went wrong, in a few words. Use the same words for findings about the same failure"),
+    asked: z.string().describe("The words in this requirement's own question that ask for the thing that failed, copied exactly, or empty if there are none"),
+    home: z.number().int().describe("Id of the finding whose requirement names this failure most directly. Its own id if that is this one"),
+  })),
+});
 const Requests = z.object({ plan: z.array(z.string()), requests: z.array(z.object({ item: z.string(), detail: z.string(), ids: z.array(z.number().int()) })) });
 const Closing = z.object({ summary: z.string(), strengths: z.array(z.string()), priorities: z.array(z.string()) });
 
@@ -154,6 +162,7 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
     const quoted = new Set([...s.findings.flatMap((f) => [...f.evidence, ...(f.failed?.evidence ?? [])]), ...s.questions.flatMap((q) => q.evidence)].map((e) => e.chunkId));
     s.comparisons = s.comparisons?.filter((c) => quoted.has(c.id));
     s.compared = false;
+    s.homed = false;
     s.audit.conclusion = null;
     s.audit.requests = undefined;
     s.audit.run = {
@@ -207,7 +216,7 @@ export async function runSlice(id: string): Promise<boolean> {
       // Someone pressed Stop, or the audit was deleted. Keep the results finished since the last save.
       await update<State>(store.stateKey(id), null, (s) => {
         if (s.lease.owner !== me || s.audit.run.status !== "stopped") return;
-        Object.assign(s, { findings: state.findings, questions: state.questions, documents: state.documents, comparisons: state.comparisons, compared: state.compared });
+        Object.assign(s, { findings: state.findings, questions: state.questions, documents: state.documents, comparisons: state.comparisons, compared: state.compared, homed: state.homed });
         Object.assign(s.audit, { profile: state.audit.profile });
         Object.assign(s.audit.run, { stages: state.audit.run.stages, usage: state.audit.run.usage });
         s.lease.owner = "";
@@ -233,6 +242,7 @@ export async function runSlice(id: string): Promise<boolean> {
     await stage(ctx, "audit", auditControls);
     await stage(ctx, "challenge", challenge);
     keepFailures(state);
+    await settleHomes(ctx);
     await stage(ctx, "questionnaire", answerQuestions);
     await stage(ctx, "conclude", conclude);
     run.status = "done";
@@ -484,6 +494,44 @@ async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
     }
   });
   if (doubtful.length) store.note(ctx.state, "Second reviewer", "Re-examined every requirement");
+}
+
+/**
+ * Reports each failure where it belongs. A requirement that was failed for something its own words never ask for is graded
+ * again on the rest. The finding that names the failure is never touched, so no failure can disappear.
+ */
+async function settleHomes(ctx: Ctx) {
+  const { state } = ctx;
+  if (state.homed) return;
+  const failed = state.findings.filter((f) => f.verdict === "NC_MINOR" || f.verdict === "NC_MAJOR");
+  if (failed.length > 1 && failed.some((f) => f.source === "agent")) {
+    const r = await ask({
+      name: "homes", schema: Homes, effort: "medium", usage: state.audit.run.usage, signal: ctx.signal,
+      instructions: `You are the lead auditor, tidying nonconformities before the report. Several auditors worked separately, so one failure may be reported under several requirements. For every finding say what failed, whether the requirement's own question asks for that thing, and which finding is the failure's home. Findings share a home only when they are about the same event or records: the same accounts, people, suppliers or missed activity. Two failures of a similar kind are not the same failure. If a finding reports a failure of its own as well, its home is itself.`,
+      input: failed.map((f) => `id ${f.id} | ${f.ref} ${f.title}\nQuestion: ${f.question}\nFinding: ${f.comment}\nGap: ${f.gap}`).join("\n\n"),
+    });
+    const said = new Map(r.findings.map((x) => [x.id, x])), byId = new Map(failed.map((f) => [f.id, f]));
+    const moved = failed.flatMap((f) => {
+      const x = said.get(f.id), home = x && byId.get(x.home);
+      // Only a home that keeps its own finding counts, or two findings could each point at the other and both go.
+      if (!x || !home || home === f || said.get(home.id)?.home !== home.id || f.source !== "agent") return [];
+      const asked = normalize(x.asked);
+      return asked && normalize(f.question).includes(asked) ? [] : [{ f, home }];
+    });
+    const corpus = corpusOf(ctx);
+    await pool(ctx, batches(moved, 4), async (group) => {
+      const chunks = gather(corpus, group.map(({ f }) => `${f.title} ${f.question}`), 9);
+      const again = await judge(ctx, group.map((g) => g.f), chunks, corpus, `Assess each of these requirements and return one finding per id. Each was failed for something that its own words do not ask for and that is already reported in full under another requirement. Leave that failure out of the grade, the comment and the gap. Judge the requirement on what its own words ask for:\n${group.map(({ f, home }) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  Reported under ${home.ref} ${home.title}: ${home.gap}`).join("\n")}`);
+      for (const { f, home } of group) {
+        const g = again.get(f.id);
+        if (!g) continue;
+        if (g.verdict !== f.verdict) store.note(state, "Lead auditor", `Moved a failure from ${f.ref} to ${home.ref}, which names it. ${f.ref} is now ${verdicts[g.verdict].label}`);
+        record(f, g.verdict.startsWith("NC") ? g : { ...g, comment: `${g.comment} A related failure is reported under ${home.ref}.`.trim() });
+      }
+    });
+  }
+  state.homed = true;
+  ctx.mark();
 }
 
 // 4. Questionnaire agent

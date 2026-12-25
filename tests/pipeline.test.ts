@@ -334,6 +334,25 @@ test("tables are compared once, auditors see the result, and it survives a copy"
   s.plan = undefined;
 });
 
+test("a failure is reported where it belongs, and never lost", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  await add(id, "p.md", "Three leavers still had active accounts on 18 December 2026. Rules for access are approved by the board.");
+  const s = mock.state as unknown as { homes?: unknown; script?: Record<string, unknown[]> };
+  const quote = [{ source: 10_000, quote: "Three leavers still had active accounts" }], ok = [{ source: 10_000, quote: "Rules for access are approved by the board" }];
+  const nc = ["NC_MINOR", "Leavers kept access.", quote, "Three leavers kept access."];
+  const doc = (await state(id)).documents[0].no * 10_000;
+  for (const e of [...quote, ...ok]) e.source = doc;
+  const c = ["C", "The board approves access rules.", ok], question = (await state(id)).findings.find((f) => f.ref === "A.5.16")!.question;
+  s.script = { "A.5.15": [nc, nc, c], "A.5.16": [nc, nc], "A.5.18": [nc, nc], "A.8.2": [nc, nc], "A.8.3": [nc, nc] };
+  // A.5.16 asks for it in its own words. A.8.2 and A.8.3 point at each other, so neither may go.
+  s.homes = { "A.5.15": { home: "A.5.18" }, "A.5.16": { home: "A.5.18", asked: question.slice(0, 30) }, "A.8.2": { home: "A.8.3" }, "A.8.3": { home: "A.8.2" } };
+  await agents.startAudit(id); await agents.runSlice(id);
+  const f = (await state(id)).findings, by = (ref: string) => f.find((x) => x.ref === ref)!;
+  assert.deepEqual(["A.5.15", "A.5.16", "A.5.18", "A.8.2", "A.8.3"].map((r) => by(r).verdict), ["C", "NC_MINOR", "NC_MINOR", "NC_MINOR", "NC_MINOR"]);
+  assert.match(by("A.5.15").comment, /A related failure is reported under A\.5\.18\./);
+  s.script = undefined; s.homes = undefined;
+});
+
 test("every standard says what to gather", async () => {
   const { frameworks } = await import("../lib/frameworks/index.ts"), { toGather } = await import("../lib/frameworks/gather.ts");
   for (const f of frameworks) {

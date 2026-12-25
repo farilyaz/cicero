@@ -20,6 +20,8 @@ export type State = {
   comparisons?: { id: number; documentId: string; documents: string[]; locator: string; text: string }[];
   /** False until this run has compared the tables. */
   compared?: boolean;
+  /** False until this run has settled where each failure is reported. */
+  homed?: boolean;
 };
 
 /** Part numbers from here up belong to comparisons, not to the file's own text. */
