@@ -1,7 +1,7 @@
 "use client";
 import { ChevronDown, Search } from "lucide-react";
 import { useEffect, useState } from "react";
-import { countVerdicts, isOpen, isOverdue, needsAction, verdictOrder, verdicts, type AuditDetail, type Evidence, type Finding, type Verdict } from "@/lib/types";
+import { countVerdicts, isOpen, isOverdue, needsAction, sameFailure, verdictOrder, verdicts, type AuditDetail, type Evidence, type Finding, type Verdict } from "@/lib/types";
 import { call, refreshAll } from "./client";
 import { Chip, ErrorNote, Mark } from "./marks";
 import type { Viewing } from "./workspace";
@@ -74,7 +74,7 @@ export function Requirements({ data, openId, filter, go, reload, view }: { data:
                       <span className="hidden leading-6 sm:block"><Chip verdict={f.verdict} /></span>
                       <ChevronDown className={`mt-1 size-4 shrink-0 text-soft transition-transform ${open ? "rotate-180" : ""}`} />
                     </button>
-                    {open ? <Detail key={f.updatedAt} wide={wide} owners={owners} f={f} reload={reload} view={view} locked={audit.run.status === "running"} /> : null}
+                    {open ? <Detail key={f.updatedAt} same={sameFailure(f, findings)} go={go} wide={wide} owners={owners} f={f} reload={reload} view={view} locked={audit.run.status === "running"} /> : null}
                   </li>
                 );
               })}
@@ -86,7 +86,7 @@ export function Requirements({ data, openId, filter, go, reload, view }: { data:
   );
 }
 
-function Detail({ f, wide, owners, reload, view, locked }: { f: Finding; wide: boolean; owners: string[]; reload: () => Promise<void>; view: (v: Viewing) => void; locked: boolean }) {
+function Detail({ f, same, go, wide, owners, reload, view, locked }: { f: Finding; same: Finding[]; go: (tab: string, extra?: string) => void; wide: boolean; owners: string[]; reload: () => Promise<void>; view: (v: Viewing) => void; locked: boolean }) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ verdict: f.verdict, comment: f.comment, gap: f.gap, recommendation: f.recommendation });
   const [error, setError] = useState("");
@@ -108,6 +108,7 @@ function Detail({ f, wide, owners, reload, view, locked }: { f: Finding; wide: b
         <>
           {f.comment ? <p>{f.comment}</p> : <p className="text-soft">{f.verdict === "PENDING" ? "Not assessed yet." : "No comment."}</p>}
           {f.gap ? <div><h3 className="font-semibold">Gap</h3><p>{f.gap}</p></div> : null}
+          {same.length ? <p>The same failure also breaks {same.map((x, i) => <span key={x.id}>{i ? (i === same.length - 1 ? " and " : ", ") : ""}<button className="text-tyrian hover:underline" title={x.title} onClick={() => go("requirements", `&open=${x.id}`)}>{x.ref}</button></span>)}. Fix it once, then check them together.</p> : null}
           {f.recommendation ? <div><h3 className="font-semibold">Recommended action</h3><p>{f.recommendation}</p></div> : null}
           {f.evidence.length ? <div><h3 className="mb-1.5 font-semibold">Evidence</h3><Quotes list={f.evidence} view={view} /></div> : null}
           {needsAction(f.verdict) ? <ActionForm key={JSON.stringify(f.action)} f={f} owners={owners} reload={reload} locked={locked} /> : null}

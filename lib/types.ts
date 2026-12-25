@@ -162,6 +162,27 @@ export function stillNeeded(audit: Pick<Audit, "requests">, findings: Finding[])
   return out;
 }
 
+/**
+ * Nonconformities grouped by the failure behind them. One missed review can break several requirements,
+ * and then the same lines of evidence are quoted under each. Two belong together when at least two thirds of the shorter list matches.
+ */
+export function failures(findings: Finding[]): Finding[][] {
+  const lines = (f: Finding) => new Set(f.evidence.flatMap((e) => e.quote.split("\n").map((l) => `${e.documentId} ${l.trim().toLowerCase()}`)));
+  const groups: { list: Finding[]; quotes: Set<string>[] }[] = [];
+  for (const f of findings.filter((x) => x.verdict === "NC_MAJOR" || x.verdict === "NC_MINOR")) {
+    const mine = lines(f);
+    const same = groups.filter((g) => g.quotes.some((q) => {
+      const least = Math.min(q.size, mine.size);
+      return least > 0 && [...mine].filter((l) => q.has(l)).length >= (least * 2) / 3;
+    }));
+    const joined = { list: [...same.flatMap((g) => g.list), f], quotes: [...same.flatMap((g) => g.quotes), mine] };
+    groups.splice(0, groups.length, ...groups.filter((g) => !same.includes(g)), joined);
+  }
+  return groups.map((g) => g.list);
+}
+/** The other requirements broken by the same failure. */
+export const sameFailure = (f: Finding, findings: Finding[]) => (failures(findings).find((g) => g.some((x) => x.id === f.id)) ?? []).filter((x) => x.id !== f.id);
+
 export function countVerdicts(list: { verdict: Verdict }[]): Counts {
   const counts: Counts = { PENDING: 0, C: 0, O: 0, NC_MINOR: 0, NC_MAJOR: 0, NE: 0, NA: 0 };
   for (const f of list) counts[f.verdict]++;

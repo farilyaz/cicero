@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import type { State } from "./audits.ts";
-import { stillNeeded, verdicts, type Evidence } from "./types.ts";
+import { sameFailure, stillNeeded, verdicts, type Evidence } from "./types.ts";
 
 const cite = (list: Evidence[]) => list.map((e) => `${e.document}, ${e.locator}: “${e.quote}”`).join("\n");
 // A leading apostrophe stops text such as "=HYPERLINK(...)" from running if the sheet is saved as CSV.
@@ -43,7 +43,7 @@ export async function findingsWorkbook(s: State): Promise<Buffer> {
       ws.addRow([f.ref, f.title, verdicts[f.verdict].label, f.comment, f.gap, f.recommendation, cite(f.evidence), ...more(f)].map(safe)).alignment = top;
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 7 + extra.length } };
   };
-  add("Corrective actions", (v) => ["NC_MAJOR", "NC_MINOR", "NE", "O"].includes(v), ["Owner", "Due date", "Fixed on", "Root cause"], (f) => [f.action?.owner ?? "", f.action?.due ?? "", f.action?.fixedOn ?? ""]);
+  add("Corrective actions", (v) => ["NC_MAJOR", "NC_MINOR", "NE", "O"].includes(v), ["Owner", "Due date", "Fixed on", "Same failure as", "Root cause"], (f) => [f.action?.owner ?? "", f.action?.due ?? "", f.action?.fixedOn ?? "", sameFailure(f, s.findings).map((x) => x.ref).join(", ")]);
   add("All requirements", () => true, []);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

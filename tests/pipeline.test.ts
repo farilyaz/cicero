@@ -200,6 +200,18 @@ test("the monthly limit pauses a run, and raising it lets the run continue", asy
   } finally { process.env.CICERO_MONTHLY_LIMIT = ""; }
 });
 
+test("nonconformities with the same evidence count as one failure", async () => {
+  const { failures, sameFailure } = await import("../lib/types.ts");
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  const all = (await state(id)).findings;
+  const nc = (i: number, ...quotes: string[]) => ({ ...all[i], verdict: "NC_MINOR" as const, evidence: quotes.map((quote) => ({ chunkId: 1, documentId: "d", document: "d.md", locator: "", quote })) });
+  const rule = "Reviewed every quarter.", feb = "2026-02-20 | AWS", aug = "2026-08-28 | AWS";
+  const list = [nc(0, rule, `${feb}\n${aug}`, "Every quarter, without exception."), nc(1, "61 of 84 completed."), nc(2, rule, feb, aug), nc(3, rule, "Leaver still active."), nc(4), nc(5)];
+  assert.deepEqual(failures(list).map((g) => g.map((f) => f.ref)).sort(), [[list[0].ref, list[2].ref], ...[1, 3, 4, 5].map((i) => [list[i].ref])].sort(), "sharing only the rule, or having no evidence, is not enough");
+  assert.deepEqual(sameFailure(list[2], list).map((f) => f.ref), [list[0].ref]);
+  assert.deepEqual(sameFailure(list[1], list), []);
+});
+
 test("missing stored text stops the audit instead of weakening it", async () => {
   const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
   const d = await add(id, "p.md", "Acme keeps a record of processing activities.");

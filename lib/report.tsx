@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { Document, Font, Image, Page, Path, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { State } from "./audits.ts";
 import { getFramework } from "./frameworks/index.ts";
-import { closingTopics, countVerdicts, openingTopics, outcomeOf, outcomes, verdicts, type Attendee, type Finding, type Outcome, type Verdict } from "./types.ts";
+import { closingTopics, countVerdicts, failures, openingTopics, outcomeOf, outcomes, verdicts, type Attendee, type Finding, type Outcome, type Verdict } from "./types.ts";
 
 const files = path.join(process.cwd(), "node_modules/@fontsource/caladea/files");
 for (const [family, subset] of [["Caladea", "latin"], ["CaladeaExt", "latin-ext"]])
@@ -113,6 +113,7 @@ export async function renderReport({ audit, findings, documents, logos }: State)
   const outcome = outcomeOf(counts);
   const sections = [...new Set(findings.map((f) => f.section))];
   const open = (["NC_MAJOR", "NC_MINOR", "NE", "O"] as Verdict[]).flatMap((v) => findings.filter((f) => f.verdict === v));
+  const same = new Map(failures(findings).filter((g) => g.length > 1).flatMap((g) => g.map((f) => [f.id, g.filter((x) => x.id !== f.id).map((x) => x.ref).join(", ")] as const)));
   const total = findings.length;
 
   const Chrome = () => (
@@ -231,7 +232,7 @@ export async function renderReport({ audit, findings, documents, logos }: State)
               <View key={f.id} style={s.row} wrap={false}>
                 <Cell w={62}><Text style={s.b}>{t(f.ref)}</Text></Cell>
                 <Cell w={74}><Text style={{ color: tone[f.verdict], fontWeight: 700 }}>{verdicts[f.verdict].label}</Text></Cell>
-                <Cell><Text style={s.b}>{t(f.title)}</Text><Text>{t(f.gap || f.comment)}</Text></Cell>
+                <Cell><Text style={s.b}>{t(f.title)}</Text><Text>{t(f.gap || f.comment)}</Text>{same.get(f.id) ? <Text style={[s.small, { marginTop: 3 }]}>Same failure as {t(same.get(f.id)!)}</Text> : null}</Cell>
                 <Cell w={180}>
                   <Text>{t(f.recommendation || "None recorded.")}</Text>
                   {f.action ? <Text style={[s.small, { marginTop: 3 }]}>{t([f.action.owner && `Owner: ${f.action.owner}`, f.action.due && `Due: ${date(f.action.due)}`, f.action.fixedOn && `Reported fixed: ${date(f.action.fixedOn)}`].filter(Boolean).join(". "))}</Text> : null}

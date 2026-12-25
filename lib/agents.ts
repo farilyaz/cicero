@@ -9,7 +9,7 @@ import { extOf, imageTypes, split, type Part } from "./parse-files.ts";
 import { Conflict, readJson, update, writeJson } from "./storage.ts";
 import {
   type Finding, type StageKey, type Verdict,
-  countVerdicts, emptyUsage, outcomeOf, outcomes, profileFields, stageKeys, verdicts,
+  countVerdicts, emptyUsage, failures, outcomeOf, outcomes, profileFields, stageKeys, verdicts,
 } from "./types.ts";
 import { budgetLeft, metered, overLimit, recordSpend } from "./spend.ts";
 
@@ -81,7 +81,7 @@ const Answers = z.object({
     evidence: z.array(z.object({ source: z.number(), quote: z.string() })),
   })),
 });
-const Requests = z.object({ requests: z.array(z.object({ item: z.string(), detail: z.string(), ids: z.array(z.number().int()) })) });
+const Requests = z.object({ plan: z.array(z.string()), requests: z.array(z.object({ item: z.string(), detail: z.string(), ids: z.array(z.number().int()) })) });
 const Closing = z.object({ summary: z.string(), strengths: z.array(z.string()), priorities: z.array(z.string()) });
 
 type Ctx = { id: string; state: State; signal: AbortSignal; deadline: number; mark: () => void; text: Chunk[]; /** Total run cost at which the monthly limit is reached. */ stopAt: number };
@@ -454,9 +454,12 @@ async function conclude(ctx: Ctx, begin: (left: number) => () => void) {
   const outcome = outcomes[outcomeOf(counts)];
   const notable = findings.filter((f) => f.verdict !== "C" && f.verdict !== "NA");
   const missing = findings.filter((f) => f.verdict === "NE");
+  // Left to itself the model asks for one document per gap, which is no help on a full standard.
+  const most = missing.length <= 12 ? missing.length : Math.max(12, Math.ceil(missing.length / 3));
+  const shared = failures(findings).filter((g) => g.length > 1).map((g) => g.map((f) => f.ref).join(", "));
   const grouping = missing.length < 2 ? undefined : ask({
-    name: "requests", schema: Requests, effort: "low", usage, signal,
-    instructions: `You turn an auditor's open gaps into one short list of documents and records to request from the company. Group by the document a company would actually hold, so one risk treatment plan is asked for once even when several gaps need it. item: the document's plain name, up to 8 words. detail: one sentence on what it must show to settle every gap listed under it. ids: the gaps it would settle. Every id must appear at least once; repeat an id only when that gap truly needs two different documents. Do not invent requirements beyond the gaps. ${DATA_RULE}`,
+    name: "requests", schema: Requests, effort: "medium", usage, signal,
+    instructions: `You turn an auditor's open gaps into one short list of documents and records to request from the company. Companies cover many controls in one document: a secure development policy covers coding, testing, environments and change control; a physical security policy covers sites, equipment and media; an HR security procedure covers screening, contracts, discipline and leavers. Group that way, by the document a company would actually hold, together with its records. Use at most ${most} requests. plan: first list the names of the documents you will ask for, merging any that one owner would write together. requests: one entry for each name in the plan. item: that name, up to 8 words. detail: one or two sentences naming what it must show to settle every gap listed under it. ids: the gaps it would settle. Every id must appear exactly once. Do not invent requirements beyond the gaps. ${DATA_RULE}`,
     input: `Organization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\n\nGaps:\n${missing.map((f) => `id ${f.id} | ${f.ref} ${f.title} | ${f.gap} | ${f.recommendation}`).join("\n")}`,
   }).catch((e) => {
     // The list still works without grouping, so this alone should not fail an audit.
@@ -465,8 +468,8 @@ async function conclude(ctx: Ctx, begin: (left: number) => () => void) {
   });
   const [c, grouped] = await Promise.all([ask({
     name: "conclusion", schema: Closing, effort: "low", usage, signal,
-    instructions: `You are the lead auditor writing the conclusion of an audit report. The recommendation is already fixed; explain it, do not change it. summary: 3 to 5 plain sentences for management. strengths: up to 4, only from conforming findings. priorities: up to 6 actions, most important first, each naming its reference. Do not claim that a certificate is granted. ${DATA_RULE}`,
-    input: `Organization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nRecommendation: ${outcome.title}. ${outcome.text}\nCounts: ${Object.entries(counts).map(([k, n]) => `${verdicts[k as Verdict].label} ${n}`).join(", ")}\n\nOpen findings:\n${notable.map((f) => `${f.ref} ${f.title} [${f.verdict}] ${f.gap || f.comment}`).join("\n") || "none"}\n\nConforming:\n${findings.filter((f) => f.verdict === "C").map((f) => `${f.ref} ${f.title}: ${f.comment}`).join("\n").slice(0, 20000)}`,
+    instructions: `You are the lead auditor writing the conclusion of an audit report. The recommendation is already fixed; explain it, do not change it. summary: 3 to 5 plain sentences for management. strengths: up to 4, only from conforming findings. priorities: up to 6 actions, most important first, each naming its reference. When several references share one failure, treat them as one failure. Do not claim that a certificate is granted. ${DATA_RULE}`,
+    input: `Organization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nRecommendation: ${outcome.title}. ${outcome.text}\nCounts: ${Object.entries(counts).map(([k, n]) => `${verdicts[k as Verdict].label} ${n}`).join(", ")}${shared.length ? `\nReferences that share one failure: ${shared.join("; ")}` : ""}\n\nOpen findings:\n${notable.map((f) => `${f.ref} ${f.title} [${f.verdict}] ${f.gap || f.comment}`).join("\n") || "none"}\n\nConforming:\n${findings.filter((f) => f.verdict === "C").map((f) => `${f.ref} ${f.title}: ${f.comment}`).join("\n").slice(0, 20000)}`,
   }), grouping]);
   audit.conclusion = c;
   audit.requests = grouped?.requests.map((r) => ({ item: r.item.trim(), detail: r.detail.trim(), findings: r.ids })).filter((r) => r.item);

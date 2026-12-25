@@ -38,7 +38,7 @@ function structured(name, input, state) {
   }
   if (name === "requests") { // The last gap is left out on purpose: the app has to notice.
     const ids = [...input.matchAll(/^id (\d+) \|/gm)].map((m) => +m[1]).slice(0, -1);
-    return { requests: [{ item: "Risk treatment plan", detail: "Shows each risk, its owner and the chosen treatment.", ids: [...ids.slice(0, 4), 99999] }, { item: "Policy register", detail: "Lists every policy with its owner and last review.", ids: ids.slice(4) }] };
+    return { plan: ["Risk treatment plan", "Policy register"], requests: [{ item: "Risk treatment plan", detail: "Shows each risk, its owner and the chosen treatment.", ids: [...ids.slice(0, 4), 99999] }, { item: "Policy register", detail: "Lists every policy with its owner and last review.", ids: ids.slice(4) }] };
   }
   if (name === "conclusion") return { summary: "The main controls exist on paper, but most requirements could not be verified from the documents supplied.", strengths: ["Backups are tested and meet the recovery target."], priorities: ["A.5.15: review access every quarter.", "A.6.3: run follow-up training."] };
   return { pages: [{ page: 1, text: "Transcribed page." }] };
