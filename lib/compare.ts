@@ -28,7 +28,7 @@ export const Plan = z.object({
     find: z.enum(["rows_with_match", "rows_without_match"]),
     where: z.array(z.object({
       side, column: z.string(),
-      is: z.enum(["blank", "filled", "one_of", "none_of", "before", "after", "below", "above"]).describe("before and after compare dates, below and above compare numbers"),
+      is: z.enum(["blank", "filled", "one_of", "none_of", "before", "after", "below", "above", "more_days_after"]).describe("before and after compare dates, below and above compare numbers. more_days_after needs column2 and a number of days: column is more than that many days after column2, such as a fix that came too late"),
       values: z.array(z.string()).describe("For one_of and none_of, exact values from the figures. For the others one value, or audit_date"),
       column2: z.object({ side, column: z.string() }).nullable().describe("Compare with this column instead of a value"),
     })),
@@ -40,7 +40,7 @@ const plain = (v: string) => v.normalize("NFKD").replace(/\p{M}/gu, "").toLowerC
 /** "Smith, Ann" and "Ann Smith" are the same person. */
 const keyOf = (v: string) => { const m = /^([^,]+),([^,]+)$/.exec(v); return plain(m ? `${m[2]} ${m[1]}` : v); };
 const number = (v: string) => (/^-?[\d,]*\.?\d+\s*%?$/.test(v) ? Number(v.replace(/[,%\s]/g, "")) : NaN);
-const words = { blank: "is blank", filled: "is filled in", one_of: "is", none_of: "is not", before: "is before", after: "is after", below: "is below", above: "is above" };
+const words = { blank: "is blank", filled: "is filled in", one_of: "is", none_of: "is not", before: "is before", after: "is after", below: "is below", above: "is above", more_days_after: "is more than" };
 
 /** Returns a plain description of what was compared and found, or null when the check makes no sense for these tables. */
 export function compare(check: Check, sheets: Sheet[], auditDate: string): string | null {
@@ -65,15 +65,17 @@ export function compare(check: Check, sheets: Sheet[], auditDate: string): strin
     const s2 = w.column2 ? sheetOf(w.column2.side) : null, j = w.column2 && s2 ? at(s2, w.column2.column) : -1;
     if (w.column2 && j < 0) return null;
     const label = (x: Sheet, n: number) => `${b ? `${x.file}: ` : ""}${short(x.head[n])}`;
-    const compares = !["blank", "filled", "one_of", "none_of"].includes(w.is), dated = w.is === "before" || w.is === "after";
+    const compares = !["blank", "filled", "one_of", "none_of"].includes(w.is), late = w.is === "more_days_after", dated = late || w.is === "before" || w.is === "after";
     const value = w.values[0] === "audit_date" ? auditDate : w.values[0] ?? "";
     if ((w.is === "one_of" || w.is === "none_of") && !w.values.length) return null;
+    const days = late ? number(value) : 0;
+    if (late && (!s2 || Number.isNaN(days))) return null;
     const fixed = dated ? dateReader([value])(value) : number(value);
     if (compares && !s2 && (fixed === null || Number.isNaN(fixed))) return null;
     const list = new Set(w.values.map(plain));
     tests.push({
       both: w.side === "b" || w.column2?.side === "b",
-      text: `${label(s, i)} ${words[w.is]}${s2 ? ` ${label(s2, j)}` : compares ? ` ${value}` : w.is === "one_of" || w.is === "none_of" ? ` ${w.values.map((v) => `“${short(v)}”`).join(" or ")}` : ""}`,
+      text: `${label(s, i)} ${words[w.is]}${late ? ` ${days} days after ${label(s2!, j)}` : s2 ? ` ${label(s2, j)}` : compares ? ` ${value}` : w.is === "one_of" || w.is === "none_of" ? ` ${w.values.map((v) => `“${short(v)}”`).join(" or ")}` : ""}`,
       holds: (ra, rb) => {
         const row = w.side === "a" ? ra : rb!, v = row.cells[i] ?? "";
         if (w.is === "blank") return !v;
@@ -84,6 +86,7 @@ export function compare(check: Check, sheets: Sheet[], auditDate: string): strin
         if (s2 && !other) return false;
         const x = dated ? date(s, i, v) : number(v), y = s2 ? (dated ? date(s2, j, other) : number(other)) : fixed;
         if (x === null || y === null || Number.isNaN(x) || Number.isNaN(y)) { unread.add(ra); return false; }
+        if (late) return (Date.parse(x as string) - Date.parse(y as string)) / 86_400_000 > days;
         return w.is === "before" || w.is === "below" ? x < y : x > y;
       },
     });

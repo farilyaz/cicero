@@ -97,6 +97,14 @@ const Homes = z.object({
     home: z.number().int().describe("Id of the finding whose requirement names this failure most directly. Its own id if that is this one"),
   })),
 });
+const Sweep = z.object({
+  missed: z.array(z.object({
+    failure: z.string().describe("What went wrong, with names, dates and numbers"),
+    quote: z.string().describe("The line that shows it, copied word for word from one source"), source: z.number().int(),
+    rule: z.string().describe("The company's own rule or the requirement it breaks, in a few words"),
+    id: z.number().int().describe("Id of the requirement it bears on most closely"),
+  })),
+});
 const Requests = z.object({ plan: z.array(z.string()), requests: z.array(z.object({ item: z.string(), detail: z.string(), ids: z.array(z.number().int()) })) });
 const Closing = z.object({ summary: z.string(), strengths: z.array(z.string()), priorities: z.array(z.string()) });
 
@@ -163,6 +171,7 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
     s.comparisons = s.comparisons?.filter((c) => quoted.has(c.id));
     s.compared = false;
     s.homed = false;
+    s.swept = false;
     s.audit.conclusion = null;
     s.audit.requests = undefined;
     s.audit.run = {
@@ -216,7 +225,7 @@ export async function runSlice(id: string): Promise<boolean> {
       // Someone pressed Stop, or the audit was deleted. Keep the results finished since the last save.
       await update<State>(store.stateKey(id), null, (s) => {
         if (s.lease.owner !== me || s.audit.run.status !== "stopped") return;
-        Object.assign(s, { findings: state.findings, questions: state.questions, documents: state.documents, comparisons: state.comparisons, compared: state.compared, homed: state.homed });
+        Object.assign(s, { findings: state.findings, questions: state.questions, documents: state.documents, comparisons: state.comparisons, compared: state.compared, homed: state.homed, swept: state.swept });
         Object.assign(s.audit, { profile: state.audit.profile });
         Object.assign(s.audit.run, { stages: state.audit.run.stages, usage: state.audit.run.usage });
         s.lease.owner = "";
@@ -243,6 +252,7 @@ export async function runSlice(id: string): Promise<boolean> {
     await stage(ctx, "challenge", challenge);
     keepFailures(state);
     await settleHomes(ctx);
+    await sweep(ctx);
     await stage(ctx, "questionnaire", answerQuestions);
     await stage(ctx, "conclude", conclude);
     run.status = "done";
@@ -337,6 +347,13 @@ export async function transcribe(name: string, bytes: Buffer, pages: number[]): 
   return out.flat();
 }
 
+/** The passages that set limits and duties, so checks can follow the company's own rules. */
+function rulesIn(text: Chunk[]) {
+  const prose = text.filter((c) => !c.head && !c.cells && !c.locator.endsWith(COUNTED) && !c.locator.endsWith(COMPARED));
+  if (prose.reduce((n, c) => n + c.text.length, 0) <= 40_000) return prose;
+  return searcher(prose)("policy must within days hours deadline before approved every month quarter year limit required", 20);
+}
+
 /** Compares the company's tables with each other, such as people who left against accounts still active. The model picks the checks; code runs them. */
 async function compareTables(ctx: Ctx) {
   const { state } = ctx;
@@ -350,9 +367,10 @@ async function compareTables(ctx: Ctx) {
 Work in this order. First fill in pairs: every two tables that name the same people, suppliers, systems or other things. Then write at least one check for each pair, the one most likely to expose a failure. Only then add checks inside one table.
 Examples:
 - Between tables: people who left and still have an active account; staff missing from the training record; suppliers in use without an approved assessment or contract; systems or assets missing from a register they belong in. Match on a column that names the same person or thing in both. When you look for people missing from a record, leave out those the tables show had already left, if there is a column for it.
-- Inside one table: rows where two columns contradict each other or leave work undone, such as an incident opened but never closed, a review date before the audit date with no completion date, or a high risk without an owner.
+- Inside one table: rows where two columns contradict each other or leave work undone, such as an incident opened but never closed, a review date before the audit date with no completion date, a high risk without an owner, or something done later than the company's own rules allow. For a limit that depends on severity or type, make one check for each.
+You also get passages from the company's policies. Test the limits they set wherever a table has the columns for it.
 Rules: use only column names and values exactly as given. A single blank column, a repeated value or an old date is already counted, so do not repeat that alone. Do not force a check: if nothing sensible can be compared, return none. ${DATA_RULE.replaceAll("<source>", "<table>")}`,
-      input: `Audit date: ${auditDay(audit)}\n\n${outline(sheets)}`.slice(0, 120_000),
+      input: `Audit date: ${auditDay(audit)}\n\nPassages from policies:\n${renderChunks(rulesIn(ctx.text)).replace(/<(\/?)source/g, "<$1table")}\n\n${outline(sheets)}`.slice(0, 160_000),
     });
     const passages = state.documents.flatMap((d) => d.steering ?? []), seen = new Set<string>();
     for (const c of r.checks.slice(0, 12)) {
@@ -533,6 +551,48 @@ async function settleHomes(ctx: Ctx) {
     });
   }
   state.homed = true;
+  ctx.mark();
+}
+
+/**
+ * Looks for failures that no finding reports. Each auditor leaves a failure to the requirement that names it, so one that
+ * no heading names could be left out by all of them.
+ */
+async function sweep(ctx: Ctx) {
+  const { state } = ctx;
+  if (state.swept) return;
+  const corpus = corpusOf(ctx), open = state.findings.filter((f) => f.source === "agent");
+  if (open.length) {
+    const words = "not done missed late overdue exceeded failed without approval not completed postponed skipped expired breach outstanding below target";
+    const chunks = corpus.full ? corpus.chunks : [...new Set([...corpus.chunks.filter((c) => c.locator.endsWith(COMPARED) || c.locator.endsWith(COUNTED)).slice(0, 60), ...corpus.find(words, 40)])];
+    const found = state.findings.filter((f) => f.verdict === "NC_MINOR" || f.verdict === "NC_MAJOR" || (f.verdict === "O" && f.gap));
+    const r = await ask({
+      name: "sweep", schema: Sweep, effort: "medium", usage: state.audit.run.usage, signal: ctx.signal,
+      instructions: `You are the lead auditor, reading the evidence once more before the report. Find failures that a source plainly shows and that no finding reports yet: something not done, done late, done without a required approval, over its limit, or against the company's own rule. Check each rule and limit in the policies against the records, row by row where you can see the rows. Rules:
+- Report only what a quoted line shows. Missing documents, thin evidence and possible improvements are not failures.
+- Leave out anything the findings already cover, even in other words or under another requirement.
+- Leave out what a source explains as allowed, corrected in time, or not yet due on the audit date.
+- An empty list is the usual answer. ${DATA_RULE}`,
+      ...brief(state.audit, corpus, chunks, `Failures already reported:\n${found.map((f) => `${f.ref}: ${f.comment} ${f.gap}`).join("\n").slice(0, 24_000) || "none"}\n\nRequirements:\n${listed(open)}`),
+    });
+    const byRef = new Map<Finding, string[]>();
+    for (const m of r.missed.slice(0, 12)) {
+      const f = open.find((x) => x.id === m.id), quote = verifyQuotes([{ source: m.source, quote: m.quote }], chunks)[0];
+      if (f && quote) byRef.set(f, [...(byRef.get(f) ?? []), `${m.failure} It breaks: ${m.rule}. Source ${quote.chunkId} says: "${quote.quote}"`]);
+    }
+    await pool(ctx, batches([...byRef], 4), async (group) => {
+      const own = gather(corpus, group.map(([f, n]) => `${f.title} ${n.join(" ")}`), 9);
+      const again = await judge(ctx, group.map(([f]) => f), own, corpus, `Assess each of these requirements and return one finding per id. The lead auditor noticed a failure that no finding reports, and this is the requirement it bears on most closely. Check it against the sources. If it is a real failure, report it here with its quote, even though the requirement does not name it in so many words, because it would otherwise be left out of the report. If the sources show that it is not a failure, grade the requirement as usual.\n${group.map(([f, n]) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  Current grade: ${f.verdict}. ${f.comment} ${f.gap}\n  Noticed: ${n.join(" Also: ")}`).join("\n")}`);
+      for (const [f] of group) {
+        const g = again.get(f.id);
+        // This look may only add a failure. It must not soften a grade that two auditors settled.
+        if (!g?.verdict.startsWith("NC") || (f.verdict === "NC_MAJOR" && g.verdict === "NC_MINOR")) continue;
+        store.note(state, "Lead auditor", `Found a failure that no auditor had reported and added it to ${f.ref}`);
+        record(f, g);
+      }
+    });
+  }
+  state.swept = true;
   ctx.mark();
 }
 

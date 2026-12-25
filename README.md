@@ -85,7 +85,7 @@ A Vercel function can work for 300 seconds. An audit works in slices: each slice
 ```bash
 npm test            # pipeline tests against a local stand-in for the OpenAI API
 npm run test:web    # builds the site and uses every route, the PDF and the downloads
-npm run score       # grades a made-up company against an answer key; needs SITE, spends about $0.02
+npm run score       # grades a made-up company (gdpr or soc2) against an answer key; needs SITE, spends a few cents
 npm run typecheck
 npm run demo-files  # sample documents for a made-up company
 npm run mock-openai # the stand-in on port 4320; set OPENAI_BASE_URL to use it

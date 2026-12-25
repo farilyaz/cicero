@@ -61,7 +61,7 @@ const Copy = z.object({
     logos: z.object({ body: logo, company: logo }),
     seq: num,
     comparisons: z.array(z.object({ id: num, documentId: docId, documents: z.array(docId).max(4), locator: text(700), text: text() })).max(500).optional(),
-    compared: z.boolean().optional(), homed: z.boolean().optional(),
+    compared: z.boolean().optional(), homed: z.boolean().optional(), swept: z.boolean().optional(),
   }),
   texts: z.record(docId, z.array(z.object({
     locator: text(300), text: z.string().max(200_000),

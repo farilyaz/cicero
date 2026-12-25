@@ -24,6 +24,7 @@ function judge(input, state) {
 
 function structured(name, input, state) {
   if (name === "judgement") return judge(input, state);
+  if (name === "sweep") return { missed: (state.missed ?? []).map((m) => ({ ...m, id: +(new RegExp(`^id (\\d+) \\| ${m.ref.replaceAll(".", "\\.")} `, "m").exec(input)?.[1] ?? 0) })) };
   if (name === "homes") {
     const ids = new Map([...input.matchAll(/^id (\d+) \| (\S+)/gm)].map((m) => [m[2], +m[1]]));
     return { findings: [...ids].map(([ref, id]) => { const h = state.homes?.[ref]; return { id, failure: "", asked: h?.asked ?? "", home: ids.get(h?.home) ?? id }; }) };

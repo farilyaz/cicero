@@ -40,6 +40,16 @@ test("two columns of one table can be checked together", async () => {
   assert.match(compare(check({ b: null, match: [], where: [w("a", "Hours", "above", ["24"])] }), s, "2026-12-25")!, /1 of 4 rows fit/);
 });
 
+test("something done later than the rule allows is found", async () => {
+  const s = await sheets({ "v.csv": "Id,Severity,Found,Fixed\nV-1,Critical,2026-09-04,2026-11-24\nV-2,Critical,2026-09-04,2026-09-18\nV-3,High,2026-01-01,2026-03-01\nV-4,Critical,2026-10-01," });
+  const late = (values: string[], column2: Check["where"][number]["column2"]) => compare(check({ b: null, match: [], where: [w("a", "Severity", "one_of", ["Critical"]), w("a", "Fixed", "more_days_after", values, column2)] }), s, "2026-12-25");
+  const t = late(["14"], { side: "a", column: "Found" })!;
+  assert.match(t, /Fixed is more than 14 days after Found\. 1 of 4 rows fit/);
+  assert.match(t, /Row 2: Id: V-1/);
+  assert.equal(late(["14"], null), null);
+  assert.equal(late(["soon"], { side: "a", column: "Found" }), null);
+});
+
 test("a check that names something that isn't there is dropped", async () => {
   const s = await sheets({ "staff.csv": staff, "accounts.csv": accounts });
   for (const c of [check({ a: 9 }), check({ b: 7 }), check({ b: 1 }), check({ match: [] }), check({ match: [{ a: "Nme", b: "User" }] }), check({ where: [w("b", "Role", "filled")] }),

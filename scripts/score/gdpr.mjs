@@ -1,12 +1,7 @@
-// Scores the grading against a made-up, well-prepared company with three planted failures and one missing document.
-// It uses the real AI, about $0.02 a run: SITE=https://your-site npm run score -- <runs> [existing audit id]
-// Delete the test audit afterwards.
-const B = process.env.SITE;
-if (!B) { console.error("Set SITE to the address of a running Cicero."); process.exit(1); }
-const [runs = 1, given] = process.argv.slice(2);
-const json = async (p, o) => (await fetch(B + p, o)).json();
+// A made-up company that is ready for GDPR except for three planted failures and one missing document.
+export const framework = "gdpr", company = "Norvik Rentals ApS (test)";
 
-const docs = {
+export const docs = {
   "Data Protection Policy.md": `# Data Protection Policy
 Norvik Rentals ApS, Copenhagen, Denmark. Version 4.0, approved by the Board on 14 January 2026. The Board reviews this policy every January. Previous reviews: 16 January 2025, 11 January 2024.
 
@@ -93,31 +88,10 @@ Version 2.2, approved 20 January 2026. Staff report any suspected breach to the 
 Signed by the Managing Director, 12 November 2026. Norvik Rentals ApS decides the purposes and means of all its processing alone and has no joint controllers. The company is established in Denmark, inside the EU, so no EU representative is required.`,
 };
 // Several letters mean each is defensible.
-const key = {
+export const key = {
   "Art. 5": ["C", "O", "NE"], "Art. 6": ["C"], "Art. 7": ["NC"], "Art. 9": ["C"], "Art. 12": ["NC"], "Art. 13-14": ["C"], "Art. 15": ["C"], "Art. 16": ["C"], "Art. 17": ["C"],
   "Art. 18-19": ["C"], "Art. 20": ["C"], "Art. 21-22": ["C"], "Art. 24": ["C"], "Art. 25": ["NE", "C"], "Art. 26-27": ["NA", "C"], "Art. 28": ["NC"], "Art. 30": ["C"], "Art. 32": ["C"],
   "Art. 33": ["C"], "Art. 34": ["C"], "Art. 35-36": ["NE"], "Art. 37-39": ["C"], "Art. 44-49": ["C"],
 };
 
-let id = given;
-if (!id) {
-  id = (await json("/api/audits", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ framework: "gdpr", company: "Norvik Rentals ApS (test)" }) })).id;
-  for (const [name, body] of Object.entries(docs)) {
-    const f = new FormData();
-    f.set("file", new File([body], name)); f.set("kind", "auto");
-    const r = await json(`/api/audits/${id}/documents`, { method: "POST", body: f });
-    if (r.status !== "ready") console.log(name, r);
-  }
-}
-console.log("audit", id);
-for (let i = 0; i < Number(runs); i++) {
-  const s = await json(`/api/audits/${id}/run`, { method: "POST" });
-  if (!s.ok) { console.log(s); break; }
-  let d;
-  for (let k = 0; k < 40; k++) { await new Promise((r) => setTimeout(r, 6000)); d = await json(`/api/audits/${id}`); if (d.audit.run.status !== "running") break; }
-  const wrong = d.findings.filter((f) => !key[f.ref].includes(f.verdict.replace(/_.*/, "")));
-  console.log(`\nrun ${i + 1}: ${d.audit.run.status} ${d.audit.run.error} right ${d.findings.length - wrong.length} of ${d.findings.length}, cost ${d.audit.run.usage.cost.toFixed(4)}`);
-  for (const f of wrong) console.log(` ${f.ref} is ${f.verdict}, expected ${key[f.ref].join("/")}\n    ${f.comment}\n    Gap: ${f.gap}`);
-  if (process.env.ALL) for (const f of d.findings) console.log(" ", f.ref, f.verdict, (f.gap || f.comment).slice(0, 170));
-  if (process.env.ALL) console.log(d.audit.conclusion, d.audit.requests);
-}
+export const planted = { "consent withdrawal": /withdraw/i, "late access reply": /47/, "unsigned processor": /HelpHarbor/ };

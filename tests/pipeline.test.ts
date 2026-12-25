@@ -361,6 +361,20 @@ test("a failure is reported where it belongs, and never lost", async () => {
   s.script = undefined; s.homes = undefined;
 });
 
+test("a failure nobody reported is added, but only with real proof", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  const doc = await add(id, "p.md", "Critical fixes are due within 14 days. V-19 was found on 4 September and fixed on 24 November.");
+  const s = mock.state as unknown as { missed?: unknown; script?: Record<string, unknown[]> }, source = doc.no * 10_000, quote = "V-19 was found on 4 September and fixed on 24 November";
+  s.missed = [{ ref: "A.8.8", failure: "V-19 was fixed late.", rule: "14 days", source, quote }, { ref: "A.8.9", failure: "Invented.", rule: "none", source, quote: "V-20 was never fixed by anyone at all" }];
+  const ne = ["NE", "Nothing covers this.", []], nc = ["NC_MINOR", "V-19 was fixed after 81 days.", [{ source, quote }], "V-19 was fixed late."];
+  s.script = { "A.8.8": [ne, ne, nc], "A.8.9": [ne, ne, nc] };
+  await agents.startAudit(id); await agents.runSlice(id);
+  const now = await state(id), by = (ref: string) => now.findings.find((x) => x.ref === ref)!;
+  assert.deepEqual([by("A.8.8").verdict, by("A.8.9").verdict], ["NC_MINOR", "NE"]);
+  assert.ok(now.activity.some((a) => a.text.includes("added it to A.8.8")));
+  s.missed = undefined; s.script = undefined;
+});
+
 test("every standard says what to gather", async () => {
   const { frameworks } = await import("../lib/frameworks/index.ts"), { toGather } = await import("../lib/frameworks/gather.ts");
   for (const f of frameworks) {

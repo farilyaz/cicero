@@ -22,6 +22,8 @@ export type State = {
   compared?: boolean;
   /** False until this run has settled where each failure is reported. */
   homed?: boolean;
+  /** False until this run has looked for failures nobody reported. */
+  swept?: boolean;
 };
 
 /** Part numbers from here up belong to comparisons, not to the file's own text. */

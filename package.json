@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types tests/*.test.ts",
     "test:web": "node scripts/test-web.mjs",
-    "score": "node scripts/score-gdpr.mjs",
+    "score": "node scripts/score.mjs",
     "mock-openai": "node scripts/mock-openai.mjs",
     "demo-files": "node scripts/make-demo-files.mjs"
   },
