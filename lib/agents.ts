@@ -377,7 +377,7 @@ function rulesIn(text: Chunk[]) {
 async function compareTables(ctx: Ctx) {
   const { state } = ctx;
   if (state.compared) return;
-  const sheets = sheetsIn(ctx.text).slice(0, 30);
+  const sheets = sheetsIn(ctx.text).slice(0, 40);
   if (sheets.length) {
     const { audit } = state;
     const r = await ask({
@@ -388,6 +388,7 @@ Examples:
 - Between tables: people who left and still have an active account; staff missing from the training record; suppliers in use without an approved assessment or contract; systems or assets missing from a register they belong in. Match on a column that names the same person or thing in both. When you look for people missing from a record, leave out those the tables show had already left, if there is a column for it.
 - Inside one table: rows where two columns contradict each other or leave work undone, such as an incident opened but never closed, a review date before the audit date with no completion date, a high risk without an owner, or something done later than the company's own rules allow. For a limit that depends on severity or type, make one check for each.
 You also get passages from the company's policies. Test the limits they set wherever a table has the columns for it.
+When one list is kept in several tables with the same headings, such as one for each month, use the table that holds them together, above all to look for something missing. Use the single ones when they mean different things, such as staff and leavers, or this year and last year.
 Rules: use only column names and values exactly as given. A single blank column, a repeated value or an old date is already counted, so do not repeat that alone. Do not force a check: if nothing sensible can be compared, return none. ${DATA_RULE.replaceAll("<source>", "<table>")}`,
       input: `Audit date: ${auditDay(audit)}\n\nPassages from policies:\n${renderChunks(rulesIn(ctx.text)).replace(/<(\/?)source/g, "<$1table")}\n\n${outline(sheets)}`.slice(0, 160_000),
     });
@@ -401,7 +402,7 @@ Rules: use only column names and values exactly as given. A single blank column,
       const slot = Array.from({ length: 100 }, (_, i) => base + store.COMPARISONS + i).find((id) => !list.some((x) => x.id === id));
       if (slot === undefined) continue;
       const kept = withhold({ id: slot, document_id: doc.id, name: doc.name, locator: `${a.sheet}${b ? `, compared with ${b.file}` : ", rows checked"}, ${COMPARED}`, text }, passages);
-      list.push({ id: slot, documentId: doc.id, documents: [...new Set([doc.id, ...(b ? [b.documentId] : [])])], locator: kept.locator, text: kept.text });
+      list.push({ id: slot, documentId: doc.id, documents: [...new Set([a, ...(b ? [b] : [])].flatMap((s) => (s.parts ?? [s]).map((p) => p.documentId)))], locator: kept.locator, text: kept.text });
       ctx.text.push(kept);
     }
     if (seen.size) store.note(state, "Document reader", `Made ${seen.size} ${seen.size === 1 ? "check" : "checks"} across every row of the company’s tables`);

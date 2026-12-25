@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { Chunk } from "./evidence.ts";
-import { COUNTED, count, dateReader, short, some, type Row } from "./tables.ts";
+import { COUNTED, count, dateReader, short, tally, type Row as Plain } from "./tables.ts";
 
 /** The model chooses which rows to look for. This file does the looking, over every row, so no figure depends on a model. */
 
-export type Sheet = { documentId: string; file: string; sheet: string; head: string[]; rows: Row[]; figures: string };
+export type Row = Plain & { /** The tab or file a row of a combined list stands in. */ from?: string };
+export type Sheet = { documentId: string; file: string; sheet: string; head: string[]; rows: Row[]; figures: string; /** The tables this one was put together from. */ parts?: Sheet[] };
 
 /** Puts tables back together from the parts of a file they were stored in. */
 export function sheetsIn(chunks: Chunk[]): Sheet[] {
@@ -14,8 +15,38 @@ export function sheetsIn(chunks: Chunk[]): Sheet[] {
     if (c.head) out.push((open = { documentId: c.document_id, file: c.name, sheet: c.locator.slice(0, -COUNTED.length - 2), head: c.head, rows: [], figures: c.text }));
     if (open && c.document_id === open.documentId && c.cells) for (const [n, cells] of c.cells) open.rows.push({ n, cells });
   }
-  return out.filter((s) => s.rows.length);
+  const tables = out.filter((s) => s.rows.length);
+  return [...together(tables), ...tables];
 }
+
+/**
+ * Lists kept in several tabs or files under the same headings, such as one for each month, as one list. The separate
+ * tables stay too: tabs like "Staff" and "Leavers" share their headings and still mean different things.
+ */
+function together(tables: Sheet[]): Sheet[] {
+  const alike = new Map<string, Sheet[]>();
+  for (const t of tables) {
+    const names = t.head.filter(Boolean).map(plain);
+    if (names.length < 2 || new Set(names).size < names.length) continue;
+    const k = [...names].sort().join("|"), g = alike.get(k);
+    if (g) g.push(t); else alike.set(k, [t]);
+  }
+  return [...alike.values()].filter((g) => g.length > 1).map((parts) => {
+    const [first] = parts, oneFile = parts.every((p) => p.documentId === first.documentId);
+    const rows = parts.flatMap((p) => {
+      const order = first.head.map((h) => (h ? p.head.findIndex((x) => x && plain(x) === plain(h)) : -1));
+      return p.rows.map((r): Row => ({ n: r.n, cells: order.map((i) => r.cells[i] ?? ""), from: oneFile ? p.sheet : nameOf(p) }));
+    });
+    const list = parts.map((p) => (oneFile ? p.sheet : p.file)), names = list.length > 6 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+    return {
+      documentId: first.documentId, file: oneFile ? first.file : names, sheet: oneFile ? `${names} together` : "together", head: first.head, rows, parts,
+      figures: `This is one list made of ${parts.length} tables with the same headings, which also follow one by one. Rows are numbered through here.\n${tally({ head: first.head, rows: rows.map((r, i) => ({ n: i + 2, cells: r.cells })), notes: [] })}`,
+    };
+  });
+}
+const nameOf = (s: Sheet) => `${s.file}, ${s.sheet}`;
+const rowOf = (r: Row) => `${r.n}${r.from ? ` of ${r.from}` : ""}`;
+const some = (rows: Row[], most = 12) => `row${rows.length === 1 ? "" : "s"} ${rows.slice(0, most).map(rowOf).join(", ")}${rows.length > most ? ` and ${count(rows.length - most)} more` : ""}`;
 
 const side = z.enum(["a", "b"]);
 export const Plan = z.object({
@@ -45,7 +76,7 @@ const words = { blank: "is blank", filled: "is filled in", one_of: "is", none_of
 /** Returns a plain description of what was compared and found, or null when the check makes no sense for these tables. */
 export function compare(check: Check, sheets: Sheet[], auditDate: string): string | null {
   const a = sheets[check.a - 1], b = check.b === null ? null : sheets[check.b - 1];
-  if (!a || (check.b !== null && (!b || !check.match.length)) || (!b && !check.where.length) || (a === b)) return null;
+  if (!a || (check.b !== null && (!b || !check.match.length)) || (!b && !check.where.length) || (a === b) || (b && (a.parts?.includes(b) || b.parts?.includes(a)))) return null;
   const at = (s: Sheet, column: string) => s.head.findIndex((h) => h && plain(h) === plain(column));
   const sheetOf = (x: "a" | "b") => (x === "a" ? a : b);
 
@@ -95,11 +126,11 @@ export function compare(check: Check, sheets: Sheet[], auditDate: string): strin
   const inA = a.rows.filter((r) => alone.every((t) => t.holds(r, null)));
 
   const show = (s: Sheet, r: Row) => s.head.map((h, i) => (h ? `${short(h)}: ${short(r.cells[i] ?? "") || "(blank)"}` : "")).filter(Boolean).slice(0, 10).join("; ");
-  const name = (s: Sheet) => `${s.file}, ${s.sheet}`;
+  const name = nameOf;
   const lines: string[] = [];
-  const list = (found: { a: Row; b?: Row }[]) => {
-    for (const f of found.slice(0, 25)) lines.push(`- Row ${f.a.n}: ${show(a, f.a)}${f.b ? ` ↔ ${b!.file} row ${f.b.n}: ${show(b!, f.b)}` : ""}`);
-    if (found.length > 25) lines.push(`- Also ${some(found.slice(25).map((f) => f.a.n), 30)}.`);
+  const list = (found: { a: Row; b?: Row; else?: string }[]) => {
+    for (const f of found.slice(0, 25)) lines.push(`- Row ${rowOf(f.a)}: ${show(a, f.a)}${f.b ? ` ↔ ${b!.file} row ${rowOf(f.b)}: ${show(b!, f.b)}` : ""}${f.else ? ` (but it is in ${f.else})` : ""}`);
+    if (found.length > 25) lines.push(`- Also ${some(found.slice(25).map((f) => f.a), 30)}.`);
   };
 
   if (!b) {
@@ -122,9 +153,20 @@ export function compare(check: Check, sheets: Sheet[], auditDate: string): strin
       `Looked at: ${alone.length ? `the ${count(inA.length)} of ${count(a.rows.length)} rows where ${alone.map((t) => t.text).join(" and ")}` : `all ${count(a.rows.length)} rows`}. ${count(known)} of them appear in ${b.file} at all.`,
       `Result: ${count(found.length)} ${found.length === 1 ? "row has" : "rows have"} ${check.find === "rows_with_match" ? "a" : "no"} matching row${paired.length ? ` where ${paired.map((t) => t.text).join(" and ")}` : ""}.`);
     if (inA.length > usable.length) lines.push(`${count(inA.length - usable.length)} rows have nothing in the matching column and could not be compared.`);
-    list(found);
+    // Missing from one month's tab is not missing from the list.
+    const kin = sheets.find((s) => s.parts?.includes(b))?.parts!.filter((p) => p !== b && p !== a) ?? [];
+    const elsewhere = check.find === "rows_with_match" ? [] : found.filter((f) => {
+      const k = key(f.a, 0);
+      for (const p of kin) {
+        const cols = check.match.map((m) => at(p, m.b)), hit = p.rows.find((r) => cols.map((i) => keyOf(r.cells[i] ?? "")).join("\n") === k);
+        if (hit) { (f as { else?: string }).else = `${p.documentId === b.documentId ? p.sheet : nameOf(p)}, row ${hit.n}`; return true; }
+      }
+      return false;
+    });
+    if (elsewhere.length) lines.push(`${count(elsewhere.length)} of these ${elsewhere.length === 1 ? "is" : "are"} in another table with the same headings. If those tables are parts of one list, such as one for each month, ${elsewhere.length === 1 ? "it is" : "they are"} not missing.`);
+    list([...found.filter((f) => !elsewhere.includes(f)), ...elsewhere]);
   }
-  if (unread.size) lines.push(`Not compared, because a date or number could not be read: ${some([...unread].map((r) => r.n))}.`);
+  if (unread.size) lines.push(`Not compared, because a date or number could not be read: ${some([...unread])}.`);
   return lines.join("\n");
 }
 

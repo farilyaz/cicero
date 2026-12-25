@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
 import { test } from "node:test";
 import { compare, sheetsIn, type Check } from "../lib/compare.ts";
 import { parseFile } from "../lib/parse-files.ts";
@@ -62,4 +63,31 @@ test("a table in a Word file can be matched with a spreadsheet", async () => {
   const s = sheetsIn([chunk, ...accounts]);
   assert.deepEqual(s.map((x) => [x.sheet, x.rows.length]), [["table 1", 3], ["Sheet1", 3]]);
   assert.match(compare(check({ where: [w("b", "Status", "one_of", ["Active"])] }), s, "2026-12-25")!, /Result: 1 row has a matching row[\s\S]*Ann Smith/);
+});
+
+async function book(tabs: Record<string, string[][]>) {
+  const wb = new ExcelJS.Workbook();
+  for (const [n, rows] of Object.entries(tabs)) wb.addWorksheet(n).addRows(rows);
+  return (await parseFile("training.xlsx", Buffer.from(await wb.xlsx.writeBuffer()), "evidence")).parts.map((p, i) => ({ ...p, id: 10_000 + i, document_id: "1", name: "training.xlsx" }));
+}
+const done = (...names: string[]) => [["User", "Course", "Done"], ...names.map((n, i) => [n, "Security", `2026-01-1${i}`])];
+
+test("a list kept in a tab for each month is one list", async () => {
+  const people = await sheets({ "staff.csv": staff }), chunk = { id: 0, document_id: "0", name: "staff.csv", locator: "Sheet1, all rows, counted by software", text: "", head: people[0].head, cells: people[0].rows.map((r): [number, string[]] => [r.n, r.cells]) };
+  const s = sheetsIn([chunk, ...await book({ Jan: done("Ann Smith", "Bo Li", "Zed Oh"), Feb: [["Done", "User", "Course"], ["2026-02-01", "Cy Ek", "Security"], ["2026-02-02", "Diaz, Jose", "Security"], ["2026-02-03", "Al Um", "Security"]] })]);
+  assert.deepEqual(s.map((x) => [x.sheet, x.rows.length]), [["Jan and Feb together", 6], ["Sheet1", 5], ["Jan", 3], ["Feb", 3]]);
+  const missing = (b: number) => compare(check({ a: 2, b, find: "rows_without_match" }), s, "2026-12-25")!;
+  assert.match(missing(1), /every row of training\.xlsx, Jan and Feb together[\s\S]*Result: 1 row has no matching row\.\n- Row 6: Name: Dee Fox/);
+  // Against one month alone, the result says where the others are.
+  assert.match(missing(3), /Result: 3 rows have no matching row\.\n2 of these are in another table with the same headings/);
+  assert.match(missing(3), /- Row 6: Name: Dee Fox[^(]*\(blank\)|- Row 6: Name: Dee Fox/);
+  assert.match(missing(3), /Cy Ek.*\(but it is in Feb, row 2\)/);
+  assert.ok(missing(3).indexOf("Dee Fox") < missing(3).indexOf("Cy Ek"), "what is truly missing comes first");
+  // Rows of the combined list name their tab, since each tab starts again at row 2.
+  assert.match(compare(check({ a: 1, b: 2, match: [{ a: "User", b: "Name" }], find: "rows_without_match" }), s, "2026-12-25")!, /- Row 4 of Jan: User: Zed Oh[\s\S]*- Row 4 of Feb: User: Al Um/);
+  assert.equal(compare(check({ a: 1, b: 3, match: [{ a: "User", b: "User" }] }), s, "2026-12-25"), null, "a list is not compared with a part of itself");
+});
+
+test("tables with other headings are never put together", async () => {
+  assert.equal((await sheets({ "staff.csv": staff, "accounts.csv": accounts })).length, 2);
 });

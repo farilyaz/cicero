@@ -60,7 +60,7 @@ const Copy = z.object({
     activity: z.array(z.object({ id: num, at, actor: text(200), text: text(2000) })).max(60),
     logos: z.object({ body: logo, company: logo }),
     seq: num,
-    comparisons: z.array(z.object({ id: num, documentId: docId, documents: z.array(docId).max(4), locator: text(700), text: text() })).max(500).optional(),
+    comparisons: z.array(z.object({ id: num, documentId: docId, documents: z.array(docId).max(100), locator: text(700), text: text() })).max(500).optional(),
     compared: z.boolean().optional(), homed: z.boolean().optional(), swept: z.boolean().optional(),
   }),
   texts: z.record(docId, z.array(z.object({
