@@ -3,6 +3,7 @@ import { ArrowUp, Check, Square, Trash2, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { AssistantEvent } from "@/lib/assistant";
+import type { Run } from "@/lib/types";
 import { refreshAll } from "./client";
 
 type Part = { type: "text"; text: string } | { type: "action"; label: string } | { type: "error"; text: string };
@@ -21,7 +22,7 @@ function Rich({ text }: { text: string }) {
   })}</div>;
 }
 
-export function Assistant({ onClose }: { onClose: () => void }) {
+export function Assistant({ status, onClose }: { status?: Run["status"]; onClose: () => void }) {
   const router = useRouter();
   const path = usePathname(), params = useSearchParams();
   const [messages, setMessages] = useState<Message[] | null>(null);
@@ -35,8 +36,10 @@ export function Assistant({ onClose }: { onClose: () => void }) {
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages]);
 
   const inAudit = /^\/audits\/(?!new)/.test(path);
-  const ideas = inAudit
-    ? ["What is stopping this company from passing?", "Which documents are missing?", "Start the audit", "Open the report"]
+  const ideas = inAudit && status === "idle" ? ["What should I upload first?", "What do policies and records each prove?", "What happens when I run the audit?"]
+    : inAudit && status === "running" ? ["How far along is this audit?", "What has it found so far?", "Stop the audit"]
+    : inAudit && (status === "stopped" || status === "failed") ? ["Why did this audit stop?", "Continue the audit", "What has it found so far?"]
+    : inAudit ? ["What is stopping this company from passing?", "Which documents are missing?", "Start the audit", "Open the report"]
     : ["Create an ISO 27001 audit", "Which audits have major nonconformities?", "What do I need for SOC 2?"];
 
   const append = (part: Part) => setMessages((all) => {

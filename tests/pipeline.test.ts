@@ -291,6 +291,15 @@ test("a copy brings back a deleted audit, and a tampered one is refused", async 
   assert.deepEqual([(await state(live.id)).audit.run.status, (await state(live.id)).lease.owner], ["stopped", ""]);
 });
 
+test("every standard says what to gather", async () => {
+  const { frameworks } = await import("../lib/frameworks/index.ts"), { toGather } = await import("../lib/frameworks/gather.ts");
+  for (const f of frameworks) {
+    const list = toGather(f.id);
+    assert.ok(list.length >= 3 && list.every((i) => i.name && i.proof), f.id);
+    assert.equal(new Set(list.map((i) => i.name)).size, list.length, f.id);
+  }
+});
+
 test("missing stored text stops the audit instead of weakening it", async () => {
   const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
   const d = await add(id, "p.md", "Acme keeps a record of processing activities.");

@@ -1,6 +1,7 @@
 "use client";
 import { Check, Loader } from "lucide-react";
 import { failures, isOpen, isOverdue, needsAction, outcomeOf, outcomes, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
+import { Gather } from "./gather";
 import { Chip, ErrorNote, Mark, ResultBar } from "./marks";
 import { verdicts } from "@/lib/types";
 
@@ -18,6 +19,7 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
   const sections = [...new Set(findings.map((f) => f.section))];
 
   if (run.status === "idle" && counts.PENDING === total) return (
+    <div className="space-y-10">
     <div className="max-w-xl">
       <h2 className="text-xl font-semibold">{documents.length ? "Ready to run" : "Start with the documents"}</h2>
       <p className="mt-2 text-soft">{documents.length
@@ -25,6 +27,8 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
         : audit.framework === "custom" ? "Upload an Excel sheet of questions, which become the requirements, along with the company’s policies and records."
         : "Upload policies, procedures, records, registers and any question sheets. Records matter as much as policies: they show the work was really done."}</p>
       {documents.length ? null : <button className="btn btn-primary mt-5" onClick={() => go("documents")}>Upload documents</button>}
+    </div>
+    <Gather framework={audit.framework} />
     </div>
   );
 

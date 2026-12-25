@@ -3,6 +3,7 @@ import { Download, FileText, Sheet, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { stillNeeded, type AuditDetail } from "@/lib/types";
 import { call, refreshAll } from "./client";
+import { Gather } from "./gather";
 import { ErrorNote } from "./marks";
 import type { Viewing } from "./workspace";
 
@@ -76,6 +77,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
           ))}
         </ul>
       ) : null}
+      {audit.run.status === "idle" ? <div className="pt-4"><Gather framework={audit.framework} /></div> : null}
       {needed.length ? (
         <section className="pt-4">
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">

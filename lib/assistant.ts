@@ -1,5 +1,6 @@
 import type OpenAI from "openai";
 import { z } from "zod";
+import { toGather } from "./frameworks/gather.ts";
 import * as store from "./audits.ts";
 import { kick, startAudit, stopAudit } from "./agents.ts";
 import { renderChunks, searcher } from "./evidence.ts";
@@ -34,9 +35,9 @@ function tool<T extends z.ZodType>(description: string, schema: T, label: (a: z.
 const tools = {
   list_audits: tool("List every audit with its progress and results.", z.object({}), () => null, async () =>
     (await store.listAudits()).map((a) => ({ id: a.id, company: a.company, standard: getFramework(a.framework)!.name, type: a.auditType, run: a.status, counts: a.counts, outcome: outcomes[outcomeOf(a.counts)].title }))),
-  get_audit: tool("Get one audit: details, documents, counts, conclusion, progress, and still_needed: the documents and records the company has yet to send.", z.object({ audit_id: auditId }), () => null, async ({ audit_id }) => {
+  get_audit: tool("Get one audit: details, documents, counts, conclusion, progress, and still_needed: the documents and records the company has yet to send. Before the first run, usual_documents lists what companies normally upload for this standard.", z.object({ audit_id: auditId }), () => null, async ({ audit_id }) => {
     const d = await store.getDetail(audit_id);
-    return { ...d.audit, requests: undefined, still_needed: stillNeeded(d.audit, d.findings).map((r) => ({ item: r.item, detail: r.detail, refs: r.findings.map((f) => f.ref) })), standard: getFramework(d.audit.framework)!.name, counts: countVerdicts(d.findings), outcome: outcomes[outcomeOf(countVerdicts(d.findings))], documents: d.documents.map(({ id, name, docType, summary, status, error, questions }) => ({ id, name, docType, summary, status, error, questions })) };
+    return { ...d.audit, requests: undefined, usual_documents: d.audit.run.status === "idle" ? toGather(d.audit.framework) : undefined, still_needed: stillNeeded(d.audit, d.findings).map((r) => ({ item: r.item, detail: r.detail, refs: r.findings.map((f) => f.ref) })), standard: getFramework(d.audit.framework)!.name, counts: countVerdicts(d.findings), outcome: outcomes[outcomeOf(countVerdicts(d.findings))], documents: d.documents.map(({ id, name, docType, summary, status, error, questions }) => ({ id, name, docType, summary, status, error, questions })) };
   }),
   list_findings: tool("List findings, optionally only certain verdicts.", z.object({ audit_id: auditId, verdicts: z.array(z.enum(verdictKeys)).nullable() }), () => "Read the findings", async ({ audit_id, verdicts: v }) =>
     (await store.load(audit_id)).data.findings.filter((f) => !v?.length || v.includes(f.verdict as (typeof v)[number])).map((f) => ({ ref: f.ref, title: f.title, verdict: f.verdict, gap: f.gap || f.comment.slice(0, 160), action: f.action }))),
