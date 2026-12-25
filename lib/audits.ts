@@ -176,6 +176,8 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
     id: docId, auditId: id, no: 0, name: safe, hash, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
     error: chars || parsed.questions.length ? (missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
   };
+  // Each part is numbered within its file, up to 9,999.
+  if (parts.length > 9_999) throw new UserError("This file holds more text than Cicero can read. Split it into smaller files.");
   if (parts.length) await writeJson(textKey(id, docId), parts, null);
   try {
     await edit(id, (s) => {

@@ -11,6 +11,7 @@ import {
   type Finding, type StageKey, type Verdict,
   countVerdicts, emptyUsage, failures, outcomeOf, outcomes, profileFields, stageKeys, verdicts,
 } from "./types.ts";
+import { COUNTED } from "./tables.ts";
 import { budgetLeft, metered, overLimit, recordSpend } from "./spend.ts";
 
 const CONCURRENCY = Number(process.env.CICERO_CONCURRENCY) || 4;
@@ -47,6 +48,7 @@ Rules:
 - A missed activity is proven only by a source that lists every time it was done, such as a log or register with gaps in it, or by one that says it was missed. A document that mentions the latest time is not such a list. It is no sign that earlier ones were missed.
 - Report a failure only under a requirement whose own words name the activity that failed. Late patching fails a requirement to patch on time. It does not fail one about approving software, owning assets or running operations in general, even though they are related. Judge those on their own words, as if the failure had not been found.
 - You see the headings of every requirement in the audit. Leave a failure to the one that names it most directly, even if it is not among those you were asked to assess. A requirement about principles, overall responsibility or the system as a whole does not fail, drop to O or become NE because of a failure that a more specific heading covers. The same goes for O: the improvement must concern what this requirement asks for, and not repeat another one's failure, such as a late reply where another heading covers response times.
+- A source marked "${COUNTED}" gives exact figures over every row of a table, including rows you are not shown. Rely on it and quote it. Never say that such a table was supplied only in part, or ask for the complete one. A blank or odd value is a failure only where the requirement needs that value; judge its weight by how many records there are.
 - A company's own questionnaire answer is a claim. On its own it supports at most O.
 - Every C, O and NC verdict needs at least one quote, copied word for word from a source, with that source's id. Quotes are checked by software and invented ones are discarded.
 - comment: 1 to 3 plain sentences stating what was found, naming documents, dates and numbers. Do not restate the question. For NE, mention a document only if it bears on this requirement; if none does, write just "No supplied document covers this."
@@ -329,7 +331,9 @@ function corpusOf(ctx: Ctx): Corpus {
 function gather(corpus: Corpus, queries: string[], each: number): Chunk[] {
   if (corpus.full) return corpus.chunks;
   const found = new Set(queries.flatMap((q) => corpus.find(q, each)));
-  return corpus.chunks.filter((c) => found.has(c));
+  // The figures for a whole table come along with any part of it.
+  const files = new Set([...found].map((c) => c.document_id));
+  return corpus.chunks.filter((c) => found.has(c) || (files.has(c.document_id) && c.locator.endsWith(COUNTED)));
 }
 
 /** The date findings are judged against. Fixed for a whole run, even one that passes midnight. */
@@ -337,7 +341,8 @@ export const auditDay = (audit: State["audit"]) => (/^\d{4}-\d\d-\d\d$/.test(aud
 
 // Everything before the task is identical between calls when all documents are read in full, so it can be cached.
 const brief = (audit: State["audit"], corpus: Corpus, chunks: Chunk[], task: string) => {
-  const context = `Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nAudit date: ${auditDay(audit)}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\nAll requirements in this audit, each judged separately: ${corpus.headings}\n\n`;
+  const parts = corpus.full ? "" : "The company supplied these files in full. The sources below are the parts that bear most on the task, so a part you are not shown is not missing.\n";
+  const context = `${parts}Documents supplied:\n${corpus.index}\n\n${renderChunks(chunks)}\n\nOrganization: ${audit.company}\nStandard: ${getFramework(audit.framework)!.name}\nAudit type: ${audit.auditType}\nAudit date: ${auditDay(audit)}\nScope: ${audit.profile.scope || "not stated"}\nStated exclusions: ${audit.profile.exclusions || "none"}\nAll requirements in this audit, each judged separately: ${corpus.headings}\n\n`;
   return corpus.full ? { shared: context, input: task } : { input: context + task };
 };
 

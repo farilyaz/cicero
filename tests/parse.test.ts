@@ -67,3 +67,50 @@ test("broken and locked files get a clear message", async () => {
   }
   await assert.rejects(parseFile("x.pdf", Buffer.from("not a pdf"), "auto"), /damaged/);
 });
+
+const csv = (rows: string[]) => parseFile("t.csv", Buffer.from(rows.join("\n")), "evidence");
+const textIn = (p: { parts: { locator: string; text: string }[] }) => p.parts.map((x) => `[${x.locator}] ${x.text}`).join("\n");
+
+test("an empty cell in a register is shown, not dropped", async () => {
+  const t = textIn(await csv(["Asset register 2026", "Asset,Owner,Room", "Laptop 1,Ann,A", "Laptop 2,,B", "Laptop 3,Bo,", "Laptop 4,Cy,D", "Updated by IT"]));
+  assert.match(t, /Laptop 2 \| \(blank\) \| B/);
+  assert.match(t, /Laptop 3 \| Bo \| \(blank\)/);
+  assert.match(t, /4 records in rows 3 to 6/);
+  assert.match(t, /- Owner: blank in 1 \(row 4\)/);
+  assert.match(t, /Not counted, .*: row 7/);
+  assert.ok(!/Updated by IT \|/.test(t));
+});
+
+test("problems deep in a long register are counted by row", async () => {
+  const row = (i: number) => `Laptop ${i},${i === 7000 ? "" : `Owner ${i % 40}`},${i === 8000 ? "Never" : i === 9000 ? "2019-02-03" : `2026-0${(i % 9) + 1}-11`},S${i === 9500 ? 10 : i},${i === 6000 ? 12 : 60 + (i % 40)}`;
+  const p = await csv(["Asset,Owner,Last checked,Serial,Score", ...Array.from({ length: 12_000 }, (_, i) => row(i))]);
+  const all = p.parts.filter((x) => x.locator.endsWith("counted by software")).map((x) => x.text).join("\n");
+  assert.match(all, /12,000 records in rows 2 to 12001/);
+  assert.match(all, /Owner: blank in 1 \(row 7002\); 40 different values/);
+  assert.match(all, /earliest: 2019-02-03 \(row 9002\)/);
+  assert.match(all, /not a date in 1: “Never” \(row 8002\)/);
+  assert.match(all, /1 repeated: “S10” \(rows 12, 9502\)/);
+  assert.match(all, /numbers from 12 \(row 6002\) to 99/);
+  assert.ok(p.parts.filter((x) => /, rows \d/.test(x.locator)).every((x) => /Asset \| Owner \| Last checked/.test(x.text)), "every part names its columns");
+});
+
+test("dates are read only when their order is certain", async () => {
+  const dates = async (list: string[]) => textIn(await csv(["Item,Reviewed", ...list.map((d, i) => `Item ${i},${d}`)]));
+  assert.match(await dates(["25/03/2026", "02/04/2026", "01/12/2025", "09/09/2026"]), /dates from 2025-12-01 to 2026-09-09/);
+  assert.match(await dates(["03/25/2026", "02/04/2026", "12/01/2025", "09/09/2026"]), /dates from 2025-12-01 to 2026-09-09/);
+  assert.doesNotMatch(await dates(["02/03/2026", "02/04/2026", "01/12/2025", "09/09/2026"]), /dates from/);
+  assert.match(await dates(["3 March 2026", "14 Sep 2026", "1 June 2025", "2 May 2026"]), /dates from 2025-06-01 to 2026-09-14/);
+});
+
+test("a page of notes in Excel is not treated as a table", async () => {
+  assert.doesNotMatch(textIn(await csv(["Notes from the meeting", "We agreed to review access", "Next meeting in May"])), /blank|counted/);
+});
+
+test("a cell merged over several rows counts for each of them", async () => {
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Assets");
+  for (const r of [["Asset", "Owner", "Room"], ["Server 1", "Ann", "A"], ["Server 2", "", "B"], ["Server 3", "Bo", "C"]]) ws.addRow(r);
+  ws.mergeCells("B2:B3");
+  const t = textIn(await parseFile("m.xlsx", Buffer.from(await wb.xlsx.writeBuffer()), "evidence"));
+  assert.match(t, /Server 2 \| Ann \| B/);
+  assert.match(t, /Owner: filled in every row/);
+});

@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
+import { BLANK, COUNTED, findTable, tally, type Row } from "./tables.ts";
 
 export type Part = { locator: string; text: string };
 export type ParsedQuestion = { sheet: string; row: number; ref: string; question: string; given: string };
@@ -125,24 +126,33 @@ export function findQuestions(wb: ExcelJS.Workbook): ParsedQuestion[] {
 function sheetParts(wb: ExcelJS.Workbook): Part[] {
   const out: Part[] = [];
   wb.eachSheet((ws) => {
+    const rows: Row[] = [];
+    ws.eachRow((row, n) => {
+      const cells = Array.from({ length: row.cellCount }, (_, i) => {
+        const cell = row.getCell(i + 1);
+        if (!cell.isMerged || cell.master.address === cell.address) return cellText(cell);
+        // A cell merged downwards holds for each row it covers. One merged sideways is a single value.
+        return cell.master.row === cell.row ? "" : cell.master.col === cell.col ? cellText(cell.master) : "";
+      });
+      if (cells.some(Boolean)) rows.push({ n, cells });
+    });
+    const table = findTable(rows), records = new Set(table?.rows);
+    if (table) out.push(...split(tally(table), `${ws.name}, ${COUNTED}`));
+    const heading = table ? `Columns: ${table.head.filter(Boolean).join(" | ")}` : "";
+    const repeat = heading && heading.length <= 600 ? heading : "";
+
     let lines: string[] = [], size = 0, first = 0, last = 0;
     const flush = () => {
-      if (lines.length) out.push(...split(lines.join("\n"), `${ws.name}, rows ${first}–${last}`));
+      if (lines.length) out.push(...split([...(repeat && records.size && first > table!.rows[0].n ? [repeat] : []), ...lines].join("\n"), `${ws.name}, rows ${first}–${last}`));
       lines = []; size = 0;
     };
-    ws.eachRow((row, n) => {
-      const cells: string[] = [];
-      row.eachCell((cell) => {
-        if (cell.isMerged && cell.master.address !== cell.address) return;
-        const t = cellText(cell);
-        if (t) cells.push(t);
-      });
-      if (!cells.length) return;
-      const line = cells.join(" | ");
-      if (size + line.length > MAX) flush();
-      if (!lines.length) first = n;
-      last = n; lines.push(line); size += line.length + 1;
-    });
+    for (const r of rows) {
+      // An empty cell is said out loud. Left out, a missing owner would look like a shorter row.
+      const line = (records.has(r) ? r.cells.map((c, i) => c || (table!.head[i] ? BLANK : "")).concat(table!.head.slice(r.cells.length).map((h) => (h ? BLANK : ""))) : r.cells).filter(Boolean).join(" | ");
+      if (size + line.length + repeat.length > MAX - 20) flush();
+      if (!lines.length) first = r.n;
+      last = r.n; lines.push(line); size += line.length + 1;
+    }
     flush();
   });
   return out;
