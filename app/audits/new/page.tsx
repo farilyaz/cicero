@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { call, refreshAll } from "@/components/client";
-import { ErrorNote } from "@/components/marks";
+import { ErrorNote, Title } from "@/components/marks";
 import { frameworks } from "@/lib/frameworks";
 import { auditTypes, type Audit } from "@/lib/types";
 
@@ -40,6 +40,7 @@ export default function NewAudit() {
 
   return (
     <form onSubmit={create} className="mx-auto max-w-3xl px-5 py-8 md:px-10">
+      <Title>New audit</Title>
       <h1 className="font-serif text-3xl font-bold">New audit</h1>
       <fieldset className="mt-7">
         <legend className="label mb-2">Standard</legend>

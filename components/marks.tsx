@@ -39,3 +39,9 @@ export function ResultBar({ counts, className = "h-2" }: { counts: Counts; class
 
 export const ErrorNote = ({ children }: { children: React.ReactNode }) =>
   children ? <p role="alert" className="rounded-md bg-fail-tint px-3 py-2 text-sm text-fail">{children}</p> : null;
+
+/** Waits a moment, so that a quick answer does not flash a message first. */
+export const Loading = () => <p role="status" className="later p-8 text-soft">Loading…</p>;
+
+/** Names the browser tab, so several audits can be told apart. */
+export const Title = ({ children }: { children?: string }) => <title>{children ? `${children} | Cicero` : "Cicero"}</title>;

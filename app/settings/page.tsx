@@ -2,7 +2,7 @@
 import { Check, X } from "lucide-react";
 import { useState } from "react";
 import { call, useData } from "@/components/client";
-import { ErrorNote } from "@/components/marks";
+import { ErrorNote, Loading, Title } from "@/components/marks";
 
 type S = { hasKey: boolean; hasStorage: boolean; hosted: boolean; limit: number; spent: number | null; /** Share of the allowance used in the last 30 days. */ storage: number | null | "unlimited"; model: { id: string; label?: string; input?: number; output?: number } };
 
@@ -11,7 +11,7 @@ export default function SettingsPage() {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   if (error) return <div className="p-8"><ErrorNote>{error}</ErrorNote></div>;
-  if (!data) return null;
+  if (!data) return <><Title>Settings</Title><Loading /></>;
   const test = async () => {
     setBusy(true); setNote(null);
     try { await call("/api/settings", "POST"); setNote({ ok: true, text: "The key works with this model." }); } catch (e) { setNote({ ok: false, text: (e as Error).message }); }
@@ -36,6 +36,7 @@ export default function SettingsPage() {
   });
   return (
     <div className="mx-auto max-w-2xl px-5 py-8 md:px-10">
+      <Title>Settings</Title>
       <h1 className="font-serif text-3xl font-bold">Settings</h1>
       <ul className="mt-6 divide-y divide-line border-y border-line">
         {rows.map((r) => (

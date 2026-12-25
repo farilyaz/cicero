@@ -101,13 +101,19 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
   );
 }
 
+/** Marks the quoted words. Line breaks and punctuation may differ between the quote and the file. */
+function Quoted({ text, quote }: { text: string; quote?: string }) {
+  const words = quote?.match(/[\p{L}\p{N}]+/gu), m = words && new RegExp(words.join("[^\\p{L}\\p{N}]+"), "iu").exec(text);
+  return m ? <>{text.slice(0, m.index)}<mark id="quote" className="bg-[#ffe58a] text-ink">{m[0]}</mark>{text.slice(m.index + m[0].length)}</> : text;
+}
+
 export function DocumentViewer({ auditId, viewing, onClose }: { auditId: string; viewing: Viewing; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [doc, setDoc] = useState<{ name: string; chunks: { id: number; locator: string; text: string }[] } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => { call<typeof doc>(`/api/audits/${auditId}/documents/${viewing.documentId}`).then(setDoc, (e) => setError(e.message)); }, [auditId, viewing]);
-  useEffect(() => { if (doc && viewing.chunkId) document.getElementById(`chunk-${viewing.chunkId}`)?.scrollIntoView({ block: "center" }); }, [doc, viewing]);
+  useEffect(() => { if (doc && viewing.chunkId) (document.getElementById("quote") ?? document.getElementById(`chunk-${viewing.chunkId}`))?.scrollIntoView({ block: "center" }); }, [doc, viewing]);
   return (
     <dialog ref={dialog} onClose={onClose} onClick={(e) => { if (e.target === dialog.current) dialog.current?.close(); }} aria-label={doc?.name ?? "Document"} className="m-auto h-[85dvh] w-[min(46rem,94vw)] rounded-xl p-0 shadow-2xl backdrop:bg-ink/40">
       <div className="flex h-full flex-col">
@@ -115,7 +121,7 @@ export function DocumentViewer({ auditId, viewing, onClose }: { auditId: string;
         <div className="flex-1 overflow-y-auto px-5 py-4">
           <ErrorNote>{error}</ErrorNote>
           {doc && !doc.chunks.length ? <p className="text-soft">No text has been read from this file yet.</p> : null}
-          {doc?.chunks.map((c) => <section key={c.id} id={`chunk-${c.id}`} className={`-mx-3 rounded-md px-3 py-3 [contain-intrinsic-size:auto_36rem] [content-visibility:auto] ${c.id === viewing.chunkId ? "bg-tyrian-tint" : ""}`}><h3 className="text-xs text-soft">{c.locator}</h3><p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.text}</p></section>)}
+          {doc?.chunks.map((c) => <section key={c.id} id={`chunk-${c.id}`} className={`-mx-3 rounded-md px-3 py-3 [contain-intrinsic-size:auto_36rem] [content-visibility:auto] ${c.id === viewing.chunkId ? "border-l-4 border-tyrian bg-wash" : ""}`}>{c.locator && c.locator !== "part 1 of 1" ? <h3 className="text-xs text-soft">{c.locator}</h3> : null}<p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.id === viewing.chunkId ? <Quoted text={c.text} quote={viewing.quote} /> : c.text}</p></section>)}
         </div>
       </div>
     </dialog>

@@ -22,14 +22,15 @@ function Rich({ text }: { text: string }) {
   })}</div>;
 }
 
-export function Assistant({ status, onClose }: { status?: Run["status"]; onClose: () => void }) {
+export function Assistant({ status, focus, onClose }: { status?: Run["status"]; /** The person opened it, rather than the page. */ focus: boolean; onClose: () => void }) {
   const router = useRouter();
   const path = usePathname(), params = useSearchParams();
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (focus) box.current?.focus(); }, [focus]);
 
   useEffect(() => { try { setMessages(JSON.parse(sessionStorage.getItem(SAVED) ?? "[]")); } catch { setMessages([]); } }, []);
   useEffect(() => { if (messages && !busy) sessionStorage.setItem(SAVED, JSON.stringify(messages.slice(-40))); }, [messages, busy]);
@@ -39,7 +40,7 @@ export function Assistant({ status, onClose }: { status?: Run["status"]; onClose
   const ideas = inAudit && status === "idle" ? ["What should I upload first?", "What do policies and records each prove?", "What happens when I run the audit?"]
     : inAudit && status === "running" ? ["How far along is this audit?", "What has it found so far?", "Stop the audit"]
     : inAudit && (status === "stopped" || status === "failed") ? ["Why did this audit stop?", "Continue the audit", "What has it found so far?"]
-    : inAudit ? ["What is stopping this company from passing?", "Which documents are missing?", "Start the audit", "Open the report"]
+    : inAudit ? ["What is stopping this company from passing?", "Which documents are missing?", "Check the gaps again", "Open the report"]
     : ["Create an ISO 27001 audit", "Which audits have major nonconformities?", "What do I need for SOC 2?"];
 
   const append = (part: Part) => setMessages((all) => {
@@ -81,7 +82,7 @@ export function Assistant({ status, onClose }: { status?: Run["status"]; onClose
   }
 
   return (
-    <aside aria-label="Assistant" className="fixed inset-0 z-30 flex flex-col border-line bg-white md:left-auto md:w-96 md:border-l md:max-[1200px]:shadow-xl min-[1200px]:static min-[1200px]:w-[360px] min-[1200px]:shrink-0">
+    <aside aria-label="Assistant" onKeyDown={(e) => { if (e.key === "Escape") onClose(); }} className="fixed inset-0 z-30 flex flex-col border-line bg-white md:left-auto md:w-96 md:border-l md:max-[1200px]:shadow-xl min-[1200px]:static min-[1200px]:w-[360px] min-[1200px]:shrink-0">
       <header className="flex h-16 shrink-0 items-center gap-1 border-b border-line pl-5 pr-3">
         <h2 className="mr-auto font-semibold">Ask Cicero</h2>
         {messages?.length ? <button className="btn btn-quiet px-2" title="Clear conversation" aria-label="Clear conversation" disabled={busy} onClick={() => setMessages([])}><Trash2 className="size-4" /></button> : null}
@@ -110,7 +111,7 @@ export function Assistant({ status, onClose }: { status?: Run["status"]; onClose
       </div>
       <form className="shrink-0 border-t border-line p-3" onSubmit={(e) => { e.preventDefault(); void send(draft); }}>
         <div className="flex items-end gap-2 rounded-lg border border-line p-1.5 focus-within:border-tyrian">
-          <textarea aria-label="Message" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Ask or give an instruction" className="flex-1 resize-none bg-transparent px-2 py-1 text-sm outline-none"
+          <textarea ref={box} aria-label="Message" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Ask or give an instruction" className="flex-1 resize-none bg-transparent px-2 py-1 text-sm outline-none"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(draft); } }} />
           {busy ? <button type="button" aria-label="Stop" className="btn px-2" onClick={() => abort.current?.abort()}><Square className="size-4" /></button>
             : <button aria-label="Send" disabled={!draft.trim()} className="btn btn-primary px-2"><ArrowUp className="size-4" /></button>}

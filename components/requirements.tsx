@@ -11,6 +11,7 @@ const groups = [
   { key: "met", label: "Met", has: ["C", "O"] as Verdict[] },
   { key: "unmet", label: "Not met", has: ["NC_MAJOR", "NC_MINOR"] as Verdict[] },
   { key: "unproven", label: "Not evidenced", has: ["NE"] as Verdict[] },
+  { key: "outside", label: "Not applicable", has: ["NA"] as Verdict[] },
 ];
 
 const follow: Record<string, { label: string; has: (f: Finding) => boolean }> = {
@@ -22,8 +23,8 @@ const day = (v: string) => new Date(`${v}T12:00`).toLocaleDateString(undefined, 
 
 export const Quotes = ({ list, view }: { list: Evidence[]; view: (v: Viewing) => void }) => (
   <ul className="space-y-2">{list.map((e, i) => (
-    <li key={i}><button onClick={() => view({ documentId: e.documentId, chunkId: e.chunkId })} className="group block w-full rounded-md bg-wash px-3 py-2 text-left hover:bg-tyrian-tint">
-      <q className="font-serif">{e.quote}</q><span className="mt-0.5 block text-xs text-soft group-hover:underline">{e.document}, {e.locator}</span>
+    <li key={i}><button onClick={() => view({ documentId: e.documentId, chunkId: e.chunkId, quote: e.quote })} className="group block w-full rounded-md bg-wash px-3 py-2 text-left hover:bg-tyrian-tint">
+      <q className="font-serif">{e.quote}</q><span className="mt-0.5 block text-xs text-soft group-hover:underline">{e.document}{e.locator && e.locator !== "part 1 of 1" ? `, ${e.locator}` : ""}</span>
     </button></li>
   ))}</ul>
 );
@@ -40,13 +41,17 @@ export function Requirements({ data, openId, filter, go, reload, view }: { data:
   const list = findings.filter((f) => f.id === openId || ((follow[filter ?? ""] ? follow[filter!].has(f) : shown.includes(f.verdict)) && (!words || `${f.ref} ${f.title} ${f.question} ${f.comment} ${f.action?.owner ?? ""}`.toLowerCase().includes(words))));
   const sections = [...new Set(list.map((f) => f.section))];
   const keep = filter ? `&show=${filter}` : "";
-  useEffect(() => { if (openId) document.getElementById(`req-${openId}`)?.scrollIntoView({ block: "center" }); }, [openId]);
+  useEffect(() => {
+    const row = openId && document.getElementById(`req-${openId}`);
+    // One that is taller than the screen starts at its heading.
+    if (row) row.scrollIntoView({ block: row.offsetHeight > window.innerHeight * 0.7 ? "start" : "center" });
+  }, [openId]);
 
   if (!findings.length) return <p className="max-w-prose text-soft">This audit gets its requirements from your question sheet. Upload it on the Documents tab.</p>;
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
-        {groups.map((g) => {
+        {groups.filter((g) => g.key !== "outside" || counts.NA || filter === "outside").map((g) => {
           const on = (filter ?? "all") === g.key;
           return <button key={g.key} aria-pressed={on} onClick={() => go("requirements", g.key === "all" ? "" : `&show=${g.key}`)} className="btn aria-pressed:border-tyrian aria-pressed:bg-tyrian-tint">{g.label}<span className="font-normal tabular-nums text-soft">{g.has.reduce((n, v) => n + counts[v], 0)}</span></button>;
         })}
