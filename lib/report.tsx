@@ -232,7 +232,10 @@ export async function renderReport({ audit, findings, documents, logos }: State)
                 <Cell w={62}><Text style={s.b}>{t(f.ref)}</Text></Cell>
                 <Cell w={74}><Text style={{ color: tone[f.verdict], fontWeight: 700 }}>{verdicts[f.verdict].label}</Text></Cell>
                 <Cell><Text style={s.b}>{t(f.title)}</Text><Text>{t(f.gap || f.comment)}</Text></Cell>
-                <Cell w={180}>{t(f.recommendation || "None recorded.")}</Cell>
+                <Cell w={180}>
+                  <Text>{t(f.recommendation || "None recorded.")}</Text>
+                  {f.action ? <Text style={[s.small, { marginTop: 3 }]}>{t([f.action.owner && `Owner: ${f.action.owner}`, f.action.due && `Due: ${date(f.action.due)}`, f.action.fixedOn && `Reported fixed: ${date(f.action.fixedOn)}`].filter(Boolean).join(". "))}</Text> : null}
+                </Cell>
               </View>
             ))}
           </View>

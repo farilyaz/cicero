@@ -24,16 +24,16 @@ export async function answeredQuestionnaire(s: State, documentId: string): Promi
 
 export async function findingsWorkbook(s: State): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  const add = (name: string, keep: (v: string) => boolean, extra: string[]) => {
+  const add = (name: string, keep: (v: string) => boolean, extra: string[], more: (f: State["findings"][number]) => string[] = () => []) => {
     const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
     ws.columns = [["Ref", 12], ["Requirement", 40], ["Result", 16], ["Comment", 60], ["Gap", 50], ["Recommended action", 50], ["Evidence", 60], ...extra.map((e) => [e, 22] as const)]
       .map(([header, width]) => ({ header: header as string, width: width as number }));
     ws.getRow(1).font = { bold: true };
     for (const f of s.findings.filter((x) => keep(x.verdict)))
-      ws.addRow([f.ref, f.title, verdicts[f.verdict].label, f.comment, f.gap, f.recommendation, cite(f.evidence)].map(safe)).alignment = top;
+      ws.addRow([f.ref, f.title, verdicts[f.verdict].label, f.comment, f.gap, f.recommendation, cite(f.evidence), ...more(f)].map(safe)).alignment = top;
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 7 + extra.length } };
   };
-  add("Corrective actions", (v) => ["NC_MAJOR", "NC_MINOR", "NE", "O"].includes(v), ["Root cause", "Owner", "Due date", "Closed on"]);
+  add("Corrective actions", (v) => ["NC_MAJOR", "NC_MINOR", "NE", "O"].includes(v), ["Owner", "Due date", "Fixed on", "Root cause"], (f) => [f.action?.owner ?? "", f.action?.due ?? "", f.action?.fixedOn ?? ""]);
   add("All requirements", () => true, []);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

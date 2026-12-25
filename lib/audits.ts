@@ -140,6 +140,22 @@ export async function updateFinding(id: string, findingId: number, o: { verdict?
   if (changed) await syncIndex(s);
 }
 
+/** Saves who will close a gap. This is separate from the verdict, which only evidence or a reviewer changes. */
+export async function setAction(id: string, findingId: number, o: { owner?: string; due?: string; fixed?: boolean }, actor = "You") {
+  if (o.due && (!/^\d{4}-\d\d-\d\d$/.test(o.due) || Number.isNaN(Date.parse(o.due)))) throw new UserError("Enter the due date as year-month-day.");
+  await edit(id, (s) => {
+    const f = s.findings.find((x) => x.id === findingId);
+    if (!f) throw new UserError("That requirement no longer exists.");
+    const old = f.action ?? { owner: "", due: "", fixedOn: "" };
+    const next = {
+      owner: typeof o.owner === "string" ? o.owner.trim().slice(0, 120) : old.owner, due: typeof o.due === "string" ? o.due : old.due,
+      fixedOn: typeof o.fixed === "boolean" ? (o.fixed ? old.fixedOn || now().slice(0, 10) : "") : old.fixedOn,
+    };
+    f.action = next.owner || next.due || next.fixedOn ? next : undefined;
+    note(s, actor, next.fixedOn && !old.fixedOn ? `Marked ${f.ref} as fixed` : !f.action ? `Cleared the action for ${f.ref}` : `Assigned ${f.ref}${next.owner ? ` to ${next.owner}` : ""}${next.due ? `, due ${next.due}` : ""}`);
+  });
+}
+
 /** Reads the file, keeps its text and lets the file itself go. */
 export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer, pages: number[]) => Promise<Part[]>): Promise<Doc> {
   const { data: before } = await load(id);

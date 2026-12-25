@@ -1,6 +1,6 @@
 "use client";
 import { Check, Loader } from "lucide-react";
-import { outcomeOf, outcomes, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
+import { isOpen, isOverdue, needsAction, outcomeOf, outcomes, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
 import { Chip, ErrorNote, Mark, ResultBar } from "./marks";
 import { verdicts } from "@/lib/types";
 
@@ -58,6 +58,17 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
           <p className="max-w-prose md:col-span-2">{audit.conclusion.summary}</p>
           {audit.conclusion.priorities.length ? <div><h2 className="mb-2 font-semibold">Do first</h2><ol className="list-decimal space-y-1.5 pl-5 text-sm marker:text-soft">{audit.conclusion.priorities.map((p, i) => <li key={i}>{p}</li>)}</ol></div> : null}
           {audit.conclusion.strengths.length ? <div><h2 className="mb-2 font-semibold">Strengths</h2><ul className="list-disc space-y-1.5 pl-5 text-sm marker:text-soft">{audit.conclusion.strengths.map((p, i) => <li key={i}>{p}</li>)}</ul></div> : null}
+        </section>
+      ) : null}
+
+      {findings.some((f) => f.action) ? (
+        <section>
+          <h2 className="mb-3 font-semibold">Follow-up</h2>
+          <ul className="flex flex-wrap gap-2 text-sm">
+            {([["assigned", "Assigned", findings.filter((f) => isOpen(f)).length], ["overdue", "Overdue", findings.filter((f) => isOverdue(f)).length], ["fixed", "Fixed, not yet confirmed", findings.filter((f) => needsAction(f.verdict) && f.action?.fixedOn).length]] as const).map(([key, label, n]) => n ? (
+              <li key={key}><button onClick={() => go("requirements", `&show=${key}`)} className={`rounded-md border px-3 py-1.5 hover:bg-wash ${key === "overdue" ? "border-fail text-fail" : "border-line"}`}><span className="font-semibold tabular-nums">{n}</span> {label}</button></li>
+            ) : null)}
+          </ul>
         </section>
       ) : null}
 

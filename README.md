@@ -62,6 +62,10 @@ Uploaded files are read and dropped. Their text and the audit results are kept i
 
 **Check gaps only** keeps results that already passed and checks the rest against the current files. **Check everything** starts over. Results a person changed are kept either way.
 
+## Following up
+
+Each open requirement can have an owner and a due date, and be marked as fixed. That never changes its result: upload the proof and check the gaps to confirm it. Owners and dates appear in the PDF register and the Excel sheet.
+
 ## How it stays running
 
 A Vercel function can work for 300 seconds. An audit works in slices: each slice claims the audit, saves progress every 8 seconds, stops early and calls the next one. If a slice is cut off, opening the audit page restarts it.

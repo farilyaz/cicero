@@ -18,7 +18,7 @@ export type AssistantEvent =
 type Send = (e: AssistantEvent) => void;
 const auditId = z.string().describe("Audit id, from the page or list_audits");
 const verdictKeys = Object.keys(verdicts).filter((v) => v !== "PENDING") as [Verdict, ...Verdict[]];
-const brief = (f: Finding) => ({ ref: f.ref, title: f.title, verdict: f.verdict, comment: f.comment, gap: f.gap, recommendation: f.recommendation, set_by: f.source, evidence: f.evidence.map((e) => `${e.document}, ${e.locator}: ${e.quote}`) });
+const brief = (f: Finding) => ({ ref: f.ref, title: f.title, verdict: f.verdict, comment: f.comment, gap: f.gap, recommendation: f.recommendation, set_by: f.source, action: f.action, evidence: f.evidence.map((e) => `${e.document}, ${e.locator}: ${e.quote}`) });
 const byRef = async (id: string, ref: string) => {
   const norm = (s: string) => s.toLowerCase().replace(/^annex\s*/, "").replace(/\s/g, "");
   const f = (await store.load(id)).data.findings.find((x) => norm(x.ref) === norm(ref));
@@ -38,7 +38,7 @@ const tools = {
     return { ...d.audit, standard: getFramework(d.audit.framework)!.name, counts: countVerdicts(d.findings), outcome: outcomes[outcomeOf(countVerdicts(d.findings))], documents: d.documents.map(({ id, name, docType, summary, status, error, questions }) => ({ id, name, docType, summary, status, error, questions })) };
   }),
   list_findings: tool("List findings, optionally only certain verdicts.", z.object({ audit_id: auditId, verdicts: z.array(z.enum(verdictKeys)).nullable() }), () => "Read the findings", async ({ audit_id, verdicts: v }) =>
-    (await store.load(audit_id)).data.findings.filter((f) => !v?.length || v.includes(f.verdict as (typeof v)[number])).map((f) => ({ ref: f.ref, title: f.title, verdict: f.verdict, gap: f.gap || f.comment.slice(0, 160) }))),
+    (await store.load(audit_id)).data.findings.filter((f) => !v?.length || v.includes(f.verdict as (typeof v)[number])).map((f) => ({ ref: f.ref, title: f.title, verdict: f.verdict, gap: f.gap || f.comment.slice(0, 160), action: f.action }))),
   get_finding: tool("Get one requirement in full, with its evidence.", z.object({ audit_id: auditId, ref: z.string() }), (a) => `Read ${a.ref}`, async (a) => { const f = await byRef(a.audit_id, a.ref); return { question: f.question, ...brief(f) }; }),
   search_documents: tool("Search the text of the uploaded documents.", z.object({ audit_id: auditId, query: z.string() }), (a) => `Searched documents for “${a.query}”`, async (a) =>
     renderChunks(searcher(await store.allText((await store.load(a.audit_id)).data))(a.query, 8)) || "Nothing found."),
@@ -54,6 +54,10 @@ const tools = {
     await store.updateFinding(a.audit_id, f.id, { verdict: a.verdict ?? undefined, comment: a.comment ?? undefined, gap: a.gap ?? undefined, recommendation: a.recommendation ?? undefined }, "assistant");
     return brief(await byRef(a.audit_id, a.ref));
   }),
+  assign_action: tool("Set who closes a gap, its due date, or mark it fixed. Marking it fixed does not change the verdict: that needs proof and a new check. Null keeps the current value, an empty string clears it.", z.object({ audit_id: auditId, refs: z.array(z.string()), owner: z.string().nullable(), due: z.string().nullable().describe("YYYY-MM-DD"), fixed: z.boolean().nullable() }), (a) => `${a.fixed ? "Marked fixed" : "Assigned"}: ${a.refs.join(", ")}`, async (a) => {
+    for (const ref of a.refs.slice(0, 40)) await store.setAction(a.audit_id, (await byRef(a.audit_id, ref)).id, { owner: a.owner ?? undefined, due: a.due ?? undefined, fixed: a.fixed ?? undefined }, "Assistant");
+    return "Saved.";
+  }),
   update_details: tool("Fill in report details such as scope, address, lead auditor or dates.", z.object({ audit_id: auditId, fields: z.array(z.object({ field: z.enum(profileFields.map(([k]) => k) as unknown as [string, ...string[]]), value: z.string() })) }), (a) => `Updated ${a.fields.map((f) => profileFields.find(([k]) => k === f.field)![1].toLowerCase()).join(", ")}`, async (a) => {
     await store.updateAudit(a.audit_id, { profile: Object.fromEntries(a.fields.map((f) => [f.field, f.value])) }, "Assistant");
     return "Saved.";
@@ -67,7 +71,7 @@ const tools = {
     return "Opened.";
   }),
 };
-const changes = new Set(["create_audit", "start_audit", "stop_audit", "update_finding", "update_details"]);
+const changes = new Set(["create_audit", "start_audit", "stop_audit", "update_finding", "assign_action", "update_details"]);
 
 const specs: OpenAI.Responses.Tool[] = Object.entries(tools).map(([name, t]) => {
   const { $schema: _, ...parameters } = z.toJSONSchema(t.schema) as Record<string, unknown>;

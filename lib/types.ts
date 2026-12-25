@@ -3,7 +3,7 @@ export type Verdict = "PENDING" | "C" | "O" | "NC_MINOR" | "NC_MAJOR" | "NE" | "
 export const verdicts: Record<Verdict, { code: string; label: string; help: string }> = {
   C: { code: "C", label: "Conforms", help: "Evidence shows the requirement is met" },
   O: { code: "O", label: "Improvement", help: "Met, with an opportunity for improvement" },
-  NC_MINOR: { code: "NC", label: "Minor NC", help: "An isolated lapse or partial gap" },
+  NC_MINOR: { code: "NC", label: "Minor NC", help: "A document shows an isolated failure" },
   NC_MAJOR: { code: "NC", label: "Major NC", help: "Absent, or failing across the system" },
   NE: { code: "NE", label: "Not evidenced", help: "Nothing in the documents shows this either way" },
   NA: { code: "NA", label: "Not applicable", help: "Excluded with a reason" },
@@ -13,6 +13,13 @@ export const verdictOrder: Verdict[] = ["NC_MAJOR", "NC_MINOR", "NE", "O", "C", 
 
 export type Evidence = { chunkId: number; documentId: string; document: string; locator: string; quote: string };
 
+/** due and fixedOn are YYYY-MM-DD, or empty. */
+export type Action = { owner: string; due: string; fixedOn: string };
+export const needsAction = (v: Verdict) => v === "NC_MAJOR" || v === "NC_MINOR" || v === "NE" || v === "O";
+export const today = () => new Date().toLocaleDateString("en-CA");
+export const isOpen = (f: Finding) => needsAction(f.verdict) && !!f.action && !f.action.fixedOn;
+export const isOverdue = (f: Finding, day = today()) => isOpen(f) && !!f.action!.due && f.action!.due < day;
+
 export type Finding = {
   id: number; auditId: string; ref: string; section: string; title: string; question: string;
   verdict: Verdict; comment: string; gap: string; recommendation: string; evidence: Evidence[];
@@ -21,6 +28,8 @@ export type Finding = {
   agentVerdict: Verdict; updatedAt: string;
   /** Set once the second reviewer has looked, so a continued run does not look twice. */
   checked?: boolean;
+  /** Who closes the gap and by when. People set this, and audit runs leave it alone. */
+  action?: Action;
   /** The verdict before the latest run, to show what changed. */
   prior?: Verdict;
   /** The question sheet this requirement came from, in custom audits. */

@@ -139,6 +139,30 @@ test("the same file twice is refused, and unread pages are reported", async () =
   assert.equal((await state(id)).documents.length, 2);
 });
 
+test("follow-up actions survive a new run and never change a verdict", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  await add(id, "p.md", "Multi-factor authentication is mandatory for all staff.");
+  await agents.startAudit(id); await agents.runSlice(id);
+  const at = async (ref: string) => (await state(id)).findings.find((f) => f.ref === ref)!;
+  const f = await at("A.5.7");
+  await store.setAction(id, f.id, { owner: " Sam Lee ", due: "2026-01-31" });
+  await assert.rejects(store.setAction(id, f.id, { due: "next week" }), /year-month-day/);
+  const { isOverdue } = await import("../lib/types.ts");
+  assert.equal(isOverdue(await at("A.5.7"), "2026-01-31"), false, "due today is not overdue");
+  assert.equal(isOverdue(await at("A.5.7"), "2026-02-01"), true);
+  await store.setAction(id, f.id, { fixed: true });
+  assert.equal(isOverdue(await at("A.5.7"), "2026-02-01"), false);
+  assert.deepEqual([(await at("A.5.7")).verdict, (await at("A.5.7")).source], ["NE", "agent"]);
+  await agents.startAudit(id); await agents.runSlice(id);
+  assert.equal((await at("A.5.7")).action?.owner, "Sam Lee");
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load((await out.findingsWorkbook(await state(id))) as unknown as ArrayBuffer);
+  const ws = wb.getWorksheet("Corrective actions")!, row = ws.getColumn(1).values.indexOf("A.5.7");
+  assert.deepEqual([ws.getRow(1).getCell(8).value, ws.getRow(row).getCell(8).value, ws.getRow(row).getCell(9).value], ["Owner", "Sam Lee", "2026-01-31"]);
+  await store.setAction(id, f.id, { owner: "", due: "", fixed: false });
+  assert.equal((await at("A.5.7")).action, undefined);
+});
+
 test("missing stored text stops the audit instead of weakening it", async () => {
   const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
   const d = await add(id, "p.md", "Acme keeps a record of processing activities.");
