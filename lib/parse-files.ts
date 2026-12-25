@@ -8,6 +8,7 @@ import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
 import { joinMarks, showMarkup } from "./word.ts";
 import { readEmail } from "./email.ts";
 import { lettersOf } from "./letters.ts";
+import { listedQuestions } from "./question-list.ts";
 import { readOutlook } from "./outlook.ts";
 import { DAMAGED, Refused, checkSize, sound } from "./safe.ts";
 import { accepted } from "./unpack.ts";
@@ -215,6 +216,14 @@ const isAsking = (questions: ParsedQuestion[]) => questions.filter((q) => /\?\s*
 /** Only answered rows count as evidence: a question on its own proves nothing. */
 const answered = (questions: ParsedQuestion[]) => questions.filter((q) => q.given).flatMap((q) => split(`Question: ${q.question}\nCompany's own answer: ${q.given}`, `${q.sheet}, row ${q.row}`));
 
+const plainWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Adds the questions that stand outside tables. One that was already read from a table is not asked twice. */
+function withListed(found: ParsedQuestion[], pages: string[], wrapped: boolean): ParsedQuestion[] {
+  const known = found.map((q) => plainWords(q.question)), more = listedQuestions(pages, wrapped).filter((q) => { const w = plainWords(q.question); return !known.some((k) => k.includes(w) || w.includes(k)); });
+  return [...found, ...more.map((q, i) => ({ sheet: "Questions", row: i + 1, ...q }))];
+}
+const NO_QUESTIONS = "No questions found in this file. Number them or end each with a question mark, or put them in a table with a heading such as “Question”.";
+
 /** Turns a library's complaint into something a person can act on. */
 export async function parseFile(...args: Parameters<typeof read>): ReturnType<typeof read> {
   try { return await read(...args); } catch (e) {
@@ -243,7 +252,7 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     if (kind === "questionnaire") throw new Refused("No question column found. Give the column a heading such as “Question” or “Requirement”.");
     return { ...none, note: hiddenNote(wb, true), parts: sheetParts(wb), pages: wb.worksheets.length };
   }
-  if (kind === "questionnaire" && ext !== "docx") throw new Refused("Question sheets must be Excel, CSV or Word (.docx) files.");
+  if (kind === "questionnaire" && !/^(docx|pdf|txt|md)$/.test(ext)) throw new Refused("Question sheets must be Excel, CSV, Word (.docx), PDF or text files.");
 
   if (ext === "pdf") {
     const pdf = await getDocumentProxy(new Uint8Array(bytes));
@@ -254,6 +263,12 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     const { text, tables, unsure } = laid();
     // Judged page by page: one signed scan in a typed document must not vanish.
     const scanned = text.flatMap((t, i) => (t.replace(/\s/g, "").length < 40 ? [i + 1] : []));
+    if (kind === "questionnaire") {
+      const asked = tables.flatMap(({ table, from }) => questionsIn([{ n: 1, cells: table.head }, ...table.rows.map((r, i) => ({ n: i + 2, cells: r.cells }))], `table on page ${from}`).questions);
+      const questions = withListed(asked, text, true);
+      if (!questions.length) throw new Refused(scanned.length === totalPages ? "This question sheet is a scan. Upload the Excel, Word or original PDF file, so that no question is misread." : NO_QUESTIONS);
+      return { ...none, questions, kind, parts: answered(questions), pages: totalPages, note: scanned.length ? `Hardly any text was found on page ${scanned.slice(0, 12).join(", ")}${scanned.length > 12 ? " and others" : ""}. If there are questions on it, upload them in another form.` : "" };
+    }
     return { ...none, parts: text.flatMap((t, i) => (scanned.includes(i + 1) ? [] : split(t, `page ${i + 1}`))).concat(tables.flatMap(({ table, from, to }) =>
       split(tally(table), `table on page ${from}${to > from ? `–${to}` : ""}, ${COUNTED}`).map((p, i): Part => (i ? p : { ...p, head: table.head, cells: table.rows.map((r) => [r.n, r.cells]) })))), pages: totalPages, scanned, unsure };
   }
@@ -264,8 +279,11 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     const { value } = await mammoth.convertToHtml({ buffer: await zip.generateAsync({ type: "nodebuffer" }) }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
     // Versions and approvals often sit only in the header or footer.
     const edges = await Promise.all(Object.keys(zip.files).filter((f) => /^word\/(header|footer)\d*\.xml$/.test(f)).sort().map(async (f) => xmlText(sound(await zip.file(f)!.async("string")), "w")));
-    const { html, parts: counted, questions } = wordTables(value, kind), parts = split(htmlText(html), "");
-    if (kind === "questionnaire" && !questions.length) throw new Refused("No table of questions found. Put the questions in a table with a heading such as “Question” or “Requirement”.");
+    const { html, parts: counted, questions: asked } = wordTables(value, kind), parts = split(htmlText(html), "");
+    const questions = kind === "questionnaire" ? withListed(asked, [htmlText(html.replace(/<h\d[^>]*>/g, "$&# ").replace(/<li[^>]*>/g, "$&• "))], false) : asked;
+    if (kind === "questionnaire" && !questions.length) throw new Refused(NO_QUESTIONS);
+    // The words around a list are the questions themselves, which prove nothing.
+    if (questions.length > asked.length) return { ...none, pages: 1, questions, kind: "questionnaire", parts: answered(questions) };
     return {
       ...none, pages: 1, questions, kind: questions.length ? "questionnaire" : "evidence",
       parts: [...split(changed, "tracked changes"), ...split([...new Set(edges.filter((e) => /\p{L}{3}/u.test(e)))].join("\n"), "header and footer"), ...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...counted, ...answered(questions)],
@@ -290,6 +308,11 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     return { ...none, parts, pages: slides.length, unsure };
   }
   if (ext === "txt" || ext === "md") {
+    if (kind === "questionnaire") {
+      const questions = withListed([], [decode(bytes)], true);
+      if (!questions.length) throw new Refused(NO_QUESTIONS);
+      return { ...none, pages: 1, questions, kind, parts: answered(questions) };
+    }
     const parts = split(decode(bytes), "");
     return { ...none, parts: parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), pages: 1 };
   }

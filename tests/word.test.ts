@@ -62,5 +62,5 @@ test("a questionnaire in a Word table is answered like one in Excel", async () =
   assert.deepEqual(found.questions.map((q) => [q.sheet, q.row, q.ref, q.given]), [["table 1", 2, "1", "Yes"], ["table 1", 3, "2", ""]]);
   assert.match(found.parts[0].text, /Questions for suppliers/, "the text around the table is kept");
   assert.equal((await read(table, undefined, "evidence")).questions.length, 0);
-  await assert.rejects(read(p("Only words"), undefined, "questionnaire"), /No table of questions/);
+  await assert.rejects(read(p("Only words"), undefined, "questionnaire"), /No questions found/);
 });
