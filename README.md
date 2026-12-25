@@ -51,7 +51,7 @@ Three rules are enforced in code, not left to the model:
 - Cicero prepares and pre-assesses. ISO certificates come from accredited certification bodies, and SOC 2 reports from licensed CPA firms.
 - It sees only what is uploaded. It cannot interview staff or inspect a site.
 - **There is no login.** Anyone with the address can see, change and delete every audit and spend the OpenAI credit. Set a spending limit on the OpenAI account.
-- Vercel's free plan allows 2,000 Blob writes a month, and going over locks Blob for 30 days. An audit should use somewhere between 30 and 100 (an estimate, not yet measured with the real model).
+- Vercel's free plan allows 2,000 Blob writes a month, and going over locks Blob for 30 days. A file uses 2 and a run about 20, so an audit with 10 files uses roughly 40.
 - PDF reports support Latin characters only.
 
 ## Data
@@ -68,7 +68,7 @@ Each open requirement can have an owner and a due date, and be marked as fixed. 
 
 ## How it stays running
 
-A Vercel function can work for 300 seconds. An audit works in slices: each slice claims the audit, saves progress every 8 seconds, stops early and calls the next one. If a slice is cut off, opening the audit page restarts it.
+A Vercel function can work for 300 seconds. An audit works in slices: each slice claims the audit, saves progress every 15 seconds, stops early and calls the next one. If a slice is cut off, opening the audit page restarts it.
 
 ## Development
 

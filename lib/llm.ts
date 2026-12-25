@@ -1,3 +1,4 @@
+import { BlobServiceNotAvailable, BlobServiceRateLimited, BlobStoreSuspendedError } from "@vercel/blob";
 import OpenAI from "openai";
 import { z } from "zod";
 import type { Usage } from "./types.ts";
@@ -66,6 +67,8 @@ export async function ask<T extends z.ZodType>(o: {
 
 export function explain(e: unknown): string {
   if (e instanceof UserError) return e.message;
+  if (e instanceof BlobStoreSuspendedError) return "Vercel has paused this site’s storage, usually because the free monthly limit was reached. Your audits are not deleted. Open the store in Vercel to see when it resumes, or upgrade the plan.";
+  if (e instanceof BlobServiceRateLimited || e instanceof BlobServiceNotAvailable) return "Vercel’s storage is busy. Wait a minute, then try again.";
   if (e instanceof OpenAI.APIError) {
     if (e.status === 401) return "OpenAI rejected the API key. Replace OPENAI_API_KEY in Vercel, then redeploy.";
     if (e.status === 403 || e.status === 404) return `This key can’t use the model ${modelId()}. Set CICERO_MODEL to one it can use.`;

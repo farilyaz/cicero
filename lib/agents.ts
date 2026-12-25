@@ -20,7 +20,7 @@ const FULL_READ_CHARS = Number(process.env.CICERO_FULL_READ_CHARS) || 160_000;
 const SLICE_MS = Number(process.env.CICERO_SLICE_MS) || 120_000;
 const HARD_MS = 285_000;
 /** Blob's free plan allows 2,000 writes a month, so progress is saved in steps, not on every result. */
-const SAVE_MS = Number(process.env.CICERO_SAVE_MS) || 8_000;
+const SAVE_MS = Number(process.env.CICERO_SAVE_MS) || 15_000;
 const LEASE_MS = 60_000;
 /** Slices in a row that may end without finishing anything. Large audits can use as many productive ones as they need. */
 const MAX_IDLE = 6;
