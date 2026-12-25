@@ -72,6 +72,10 @@ After a run, the Documents tab lists what the company has yet to send, grouped b
 
 Each open requirement can have an owner and a due date, and be marked as fixed. That never changes its result: upload the proof and check the gaps to confirm it. Owners and dates appear in the PDF register and the Excel sheet.
 
+## Keeping a copy
+
+The Report tab can download a whole audit as one `.cicero` file, including the text of its documents. The New audit page restores it as a new audit. Copies are limited to 4 MB compressed.
+
 ## How it stays running
 
 A Vercel function can work for 300 seconds. An audit works in slices: each slice claims the audit, saves progress every 15 seconds, stops early and calls the next one. If a slice is cut off, opening the audit page restarts it.

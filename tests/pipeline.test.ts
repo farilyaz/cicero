@@ -250,6 +250,47 @@ test("the second reviewer grades blind and a third look settles disagreements", 
   s.script = undefined;
 });
 
+test("a copy brings back a deleted audit, and a tampered one is refused", async () => {
+  const { copyAudit, restoreAudit } = await import("../lib/copy.ts");
+  const { gzipSync, gunzipSync } = await import("node:zlib");
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  const doc = await add(id, "p.md", "Multi-factor authentication is mandatory for all staff.");
+  await add(id, "q.xlsx", await sheet([["Ref", "Question", "Response"], ["Q1", "Is multi-factor authentication required?", ""]]));
+  await store.saveLogo(id, "company", Buffer.from("89504e470d0a1a0a", "hex"));
+  await agents.startAudit(id); await agents.runSlice(id);
+  const old = await state(id);
+  await store.setAction(id, old.findings[0].id, { owner: "Sam", due: "2027-01-31" });
+  const was = await state(id), { bytes } = await copyAudit(id);
+  await store.deleteAudit(id);
+
+  const back = await restoreAudit(bytes), now = await state(back.id);
+  assert.notEqual(back.id, id);
+  const plain = (s: typeof was) => ({ ...s, audit: { ...s.audit, id: "", updatedAt: "" }, findings: s.findings.map((f) => ({ ...f, auditId: "" })), documents: s.documents.map((d) => ({ ...d, auditId: "" })), activity: [], seq: 0, lease: null });
+  assert.deepEqual(plain(JSON.parse(JSON.stringify(now))), plain(JSON.parse(JSON.stringify(was))), "nothing is lost on the way");
+  assert.match((await store.documentText(back.id, now.documents.find((d) => d.id === doc.id)!))[0].text, /mandatory for all staff/);
+  assert.equal((await store.listAudits())[0].id, back.id);
+  await agents.startAudit(back.id, "You", true); await agents.runSlice(back.id);
+  assert.equal((await state(back.id)).audit.run.status, "done", "a restored audit can be run again");
+
+  const count = (await store.listAudits()).length;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const bent = (change: (c: any) => void) => { const c = JSON.parse(gunzipSync(bytes).toString()); change(c); return restoreAudit(gzipSync(JSON.stringify(c))); };
+  for (const [why, change] of [
+    ["logo from the web", (c) => { c.state.logos.body = "http://169.254.169.254/latest"; }],
+    ["path in a document id", (c) => { c.state.documents[0].id = "../../index"; }],
+    ["unknown standard", (c) => { c.state.audit.framework = "constructor"; }],
+    ["unknown verdict", (c) => { c.state.findings[0].verdict = "PASS" as "C"; }],
+    ["repeated ids", (c) => { c.state.findings[1].id = c.state.findings[0].id; }],
+    ["missing text", (c) => { c.texts = {}; }],
+    ["another version", (c) => { c.cicero = 2; }],
+  ] as [string, (c: { state: typeof was; texts: object; cicero: number }) => void][]) await assert.rejects(bent(change as never), /isn’t a Cicero copy/, why);
+  await assert.rejects(restoreAudit(Buffer.from("hello")), /isn’t a Cicero copy/);
+  await assert.rejects(restoreAudit(gzipSync(Buffer.alloc(61_000_000))), /isn’t a Cicero copy/, "a small file that unpacks to a huge one");
+  assert.equal((await store.listAudits()).length, count, "refused copies leave nothing behind");
+  const live = await bent((c) => { c.state.audit.run.status = "running"; c.state.lease = { owner: "x", until: 9e15, attempts: 0 }; });
+  assert.deepEqual([(await state(live.id)).audit.run.status, (await state(live.id)).lease.owner], ["stopped", ""]);
+});
+
 test("missing stored text stops the audit instead of weakening it", async () => {
   const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
   const d = await add(id, "p.md", "Acme keeps a record of processing activities.");

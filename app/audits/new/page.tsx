@@ -27,6 +27,17 @@ export default function NewAudit() {
     } catch (x) { setError((x as Error).message); setBusy(false); }
   }
 
+  async function restore(file: File) {
+    setBusy(true); setError("");
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      const a = await call<Audit>("/api/audits/restore", "POST", body);
+      refreshAll();
+      router.push(`/audits/${a.id}`);
+    } catch (x) { setError((x as Error).message); setBusy(false); }
+  }
+
   return (
     <form onSubmit={create} className="mx-auto max-w-3xl px-5 py-8 md:px-10">
       <h1 className="font-serif text-3xl font-bold">New audit</h1>
@@ -56,6 +67,11 @@ export default function NewAudit() {
         <label className="sm:col-span-2"><span className="label">Scope <span className="font-normal text-soft">(optional, Cicero can find it in the documents)</span></span><textarea className="field" rows={3} value={scope} onChange={(e) => setScope(e.target.value)} placeholder="Products, teams and locations covered" /></label>
       </div>
       <div className="mt-6 space-y-4"><ErrorNote>{error}</ErrorNote><button className="btn btn-primary h-10 px-5" disabled={busy || !company.trim()}>Create audit</button></div>
+      <section className="mt-10 border-t border-line pt-6">
+        <h2 className="font-semibold">Restore from a copy</h2>
+        <p className="mt-1 max-w-prose text-sm text-soft">Brings back an audit you downloaded from its Report tab. It is added as a new audit, so nothing here is replaced.</p>
+        <label className={`btn mt-3 cursor-pointer has-focus-visible:outline-2 has-focus-visible:outline-tyrian ${busy ? "pointer-events-none opacity-50" : ""}`}>Choose a .cicero file<input type="file" accept=".cicero" disabled={busy} className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void restore(f); }} /></label>
+      </section>
     </form>
   );
 }

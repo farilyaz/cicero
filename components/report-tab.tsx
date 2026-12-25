@@ -2,7 +2,7 @@
 import { Download, Plus, Sheet, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { auditTypes, closingTopics, openingTopics, profileFields, type AuditDetail, type Profile, type ProfileField } from "@/lib/types";
+import { auditTypes, closingTopics, openingTopics, profileFields, today, type AuditDetail, type Profile, type ProfileField } from "@/lib/types";
 import { call, refreshAll } from "./client";
 import { ErrorNote } from "./marks";
 
@@ -38,6 +38,13 @@ export function Report({ data, reload, onEdit }: { data: AuditDetail; reload: ()
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, onEdit]);
   const url = `/api/audits/${audit.id}/report`;
+  const copy = () => guard(async () => {
+    const res = await fetch(`/api/audits/${audit.id}/copy`);
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "The copy could not be made. Try again.");
+    const a = document.createElement("a"), href = URL.createObjectURL(await res.blob());
+    a.href = href; a.download = `Cicero copy - ${audit.company} - ${today()}.cicero`; a.click();
+    setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  });
 
   const topics = (title: string, key: "openingTopics" | "closingTopics", all: string[]) => (
     <fieldset>
@@ -102,8 +109,13 @@ export function Report({ data, reload, onEdit }: { data: AuditDetail; reload: ()
         <div className="sticky bottom-0 -mx-2 flex items-center gap-3 border-t border-line bg-white px-2 py-3"><button className="btn btn-primary" disabled={!dirty}>Save details</button>{dirty ? <span className="text-sm text-soft">Unsaved changes</span> : null}</div>
       </form>
       <section className="border-t border-line pt-6">
+        <h2 className="font-semibold">Keep a copy</h2>
+        <p className="mt-1 max-w-prose text-sm text-soft">Saves the whole audit to your computer, including the text of every document. You can restore it from the New audit page. Store it as carefully as the documents themselves.</p>
+        <button type="button" className="btn mt-3" onClick={copy}><Download className="size-4" />Download a copy</button>
+      </section>
+      <section className="border-t border-line pt-6">
         <h2 className="font-semibold">Delete this audit</h2>
-        <p className="mt-1 text-sm text-soft">Removes the audit, its files and its results. This can’t be undone.</p>
+        <p className="mt-1 text-sm text-soft">Removes the audit, its files and its results. The only way back is a copy you downloaded first.</p>
         <button className="btn mt-3 text-fail" onClick={async () => { if (confirm(`Delete the audit for ${audit.company}, with all its files and results?`) && (await call(`/api/audits/${audit.id}`, "DELETE").then(() => true, (e) => { setError(e.message); return false; }))) { router.push("/"); refreshAll(); } }}>Delete audit</button>
       </section>
     </div>

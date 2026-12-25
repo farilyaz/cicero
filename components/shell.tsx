@@ -43,7 +43,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </ul>
         </div>
       </nav>
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</main>
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</main>
       {open ? <Assistant onClose={() => toggle(false)} /> : (
         <button onClick={() => toggle(true)} className="btn fixed bottom-5 right-5 z-20 hidden h-11 shadow-lg md:inline-flex"><MessageSquare className="size-4 text-tyrian" />Ask Cicero</button>
       )}

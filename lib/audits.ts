@@ -21,7 +21,7 @@ export type State = {
 const INDEX = "index.json";
 const ID = /^[0-9a-f]{8}$/;
 export const stateKey = (id: string) => { if (!ID.test(id)) throw new UserError("That audit no longer exists."); return `audits/${id}/state.json`; };
-const textKey = (id: string, doc: string) => `audits/${id}/text/${doc}.json`;
+export const textKey = (id: string, doc: string) => `audits/${id}/text/${doc}.json`;
 const now = () => new Date().toISOString();
 const gone = () => new UserError("That audit no longer exists.");
 
