@@ -91,6 +91,9 @@ try {
   assert.match(pdf.type, /pdf/);
   const words = await pdfText(pdf.bytes);
   for (const w of ["Åcme <b>& Söns</b>", "Mara Oduya", "Threat intelligence isn’t collected", "Priya Nair", "Due: 31/01/2027"]) assert.ok(words.includes(w), `the PDF shows ${w}`);
+  assert.match(words, /Problems to correct \(\d+\)[\s\S]*Evidence still needed \(\d+\)/, "problems come before missing evidence");
+  assert.match(words, /Date of Audit \d\d\/\d\d\/\d{4}/, "the audit has a date even when none was given");
+  assert.ok(!words.includes("(part 1 of 1)"));
   assert.ok(!/undefined|\bnull\b|\bNaN\b|\[object/.test(words), "the PDF has no programming leftovers");
   const book = async (p) => { const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await ok(p)).bytes); return wb.worksheets.map((w) => `${w.name}:${w.rowCount}`); };
   assert.deepEqual((await book(`${at}/report?format=xlsx`)).map((x) => x.split(":")[0]), ["Corrective actions", "All requirements"]);

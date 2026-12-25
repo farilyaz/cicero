@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ComponentProps, ReactNode } from "react";
+import { Fragment, type ComponentProps, type ReactNode } from "react";
 import { Document, Font, Image, Page, Path, StyleSheet, Svg, Text, View, renderToBuffer } from "@react-pdf/renderer";
 import type { State } from "./audits.ts";
 import { getFramework } from "./frameworks/index.ts";
@@ -86,7 +86,7 @@ const long = (f: Finding) => f.comment.length + f.gap.length > 2500;
 
 function Requirement({ f }: { f: Finding }) {
   const bad = f.verdict === "NC_MAJOR" || f.verdict === "NC_MINOR" || f.verdict === "NE";
-  const seen = [...new Map(f.evidence.map((e) => [`${e.document}|${e.locator}`, `${e.document} (${e.locator})`])).values()];
+  const seen = [...new Map(f.evidence.map((e) => [`${e.document}|${e.locator}`, e.locator === "part 1 of 1" ? e.document : `${e.document} (${e.locator})`])).values()];
   // Rows stay on one page unless the text is too long to fit on one.
   return (
     <View style={s.row} wrap={long(f)}>
@@ -105,6 +105,13 @@ function Requirement({ f }: { f: Finding }) {
   );
 }
 
+const Todo = ({ f }: { f: Finding }) => (
+  <>
+    <Text>{t(f.recommendation || f.gap || "None recorded.")}</Text>
+    {f.action ? <Text style={[s.small, { marginTop: 3 }]}>{t([f.action.owner && `Owner: ${f.action.owner}`, f.action.due && `Due: ${date(f.action.due)}`, f.action.fixedOn && `Reported fixed: ${date(f.action.fixedOn)}`].filter(Boolean).join(". "))}</Text> : null}
+  </>
+);
+
 export async function renderReport({ audit, findings, documents, logos }: State): Promise<Buffer> {
   const fw = getFramework(audit.framework)!;
   const p = audit.profile;
@@ -114,8 +121,9 @@ export async function renderReport({ audit, findings, documents, logos }: State)
   const sections = [...new Set(findings.map((f) => f.section))];
   // One row for each problem, not for each requirement it breaks.
   const problems = failures(findings);
-  const open = [...problems.map(([f, ...also]) => ({ f, also, verdict: [f, ...also].some((x) => x.verdict === "NC_MAJOR") ? "NC_MAJOR" as Verdict : f.verdict })),
-    ...(["NE", "O"] as Verdict[]).flatMap((v) => findings.filter((f) => f.verdict === v).map((f) => ({ f, also: [] as typeof findings, verdict: v })))];
+  const missing = findings.filter((f) => f.verdict === "NE"), better = findings.filter((f) => f.verdict === "O");
+  // Without a date from the company, the day Cicero did the work is the date of the audit.
+  const ran = (audit.run.finishedAt || audit.run.startedAt).slice(0, 10), sentence = (v: string) => v.charAt(0).toUpperCase() + v.slice(1);
   const total = findings.length;
 
   const Chrome = () => (
@@ -164,11 +172,15 @@ export async function renderReport({ audit, findings, documents, logos }: State)
         <Chrome />
         <View style={s.table}>
           <Pair k="Name of the Organization" v={t(audit.company)} bold />
-          {([["Address", p.address], ["Site Address (if any)", p.siteAddress], ["No. of Employees", p.employees], ["No. of Users", p.users], ["No. of Servers", p.servers], ["No. of Workstations", p.workstations], ["Email", p.email], ["Management representative", p.representative], ["Telephone", p.phone], ["Scope", p.scope], ["EA Code/Technical Category", p.eaCode], ["Exclusions", p.exclusions], ["Audit Team", p.auditTeam], ["Date of Audit", date(p.auditDate)], ["Brief about the organization", p.brief], ["Audit Objective", p.objective]] as const).map(([k, v]) => <Pair key={k} k={k} v={or(v)} />)}
+          {([["Address", p.address], ["Site Address (if any)", p.siteAddress], ["No. of Employees", p.employees], ["No. of Users", p.users], ["No. of Servers", p.servers], ["No. of Workstations", p.workstations], ["Email", p.email], ["Management representative", p.representative], ["Telephone", p.phone], ["Scope", sentence(p.scope)], ["EA Code/Technical Category", p.eaCode], ["Exclusions", p.exclusions], ["Audit Team", p.auditTeam], ["Date of Audit", date(p.auditDate || ran)], ["Brief about the organization", p.brief], ["Audit Objective", p.objective]] as const).map(([k, v]) => <Pair key={k} k={k} v={or(v)} />)}
         </View>
         <View style={[s.table, { marginTop: 14 }]} wrap={false}>
           <Text style={[s.bar, { textAlign: "left" }]}>Audit Duration and Changes</Text>
           {([["Are quoted man-days adequate?", p.manDaysAdequate], ["Any change in employee detail since the last audit?", p.changeEmployees], ["Any change in scope since the last audit?", p.changeScope], ["Any additional information regarding change since the last audit?", p.changeOther]] as const).map(([k, v]) => <View key={k} style={s.row}><Cell>{k}</Cell><Cell w={120}>{or(v)}</Cell></View>)}
+        </View>
+        <View wrap={false}>
+          <Text style={s.h2}>Type of audit</Text>
+          {choice(["Gap assessment", "Stage 1 audit", "Stage 2 audit", "1st surveillance audit", "2nd surveillance audit", "Recertification audit", "Internal audit"].map((x) => [x, x === audit.auditType]))}
         </View>
       </Page>
 
@@ -198,7 +210,7 @@ export async function renderReport({ audit, findings, documents, logos }: State)
         <Chrome />
         <Text style={s.h}>AUDIT CONCLUSION</Text>
         <Text style={{ border: line, padding: 6, fontStyle: "italic", marginBottom: 12 }}>
-          {`Requirements assessed: ${total - counts.PENDING} of ${total}. Major nonconformities: ${counts.NC_MAJOR}. Minor nonconformities: ${counts.NC_MINOR}. Not evidenced: ${counts.NE}. Opportunities for improvement: ${counts.O}. Conforming: ${counts.C}. Not applicable: ${counts.NA}.`}
+          {`Requirements assessed: ${total - counts.PENDING} of ${total}. Major nonconformities: ${counts.NC_MAJOR}. Minor nonconformities: ${counts.NC_MINOR}.${problems.length && problems.length < counts.NC_MAJOR + counts.NC_MINOR ? ` These come from ${problems.length} ${problems.length === 1 ? "problem that breaks" : "problems, some of which break"} more than one requirement.` : ""} Not evidenced: ${counts.NE}. Opportunities for improvement: ${counts.O}. Conforming: ${counts.C}. Not applicable: ${counts.NA}.`}
         </Text>
         {audit.conclusion ? (
           <View style={{ marginBottom: 12 }}>
@@ -210,38 +222,50 @@ export async function renderReport({ audit, findings, documents, logos }: State)
           </View>
         ) : null}
         <View wrap={false}>
-          <Text style={s.h2}>Type of audit</Text>
-          {choice(["Gap assessment", "Stage 1 audit", "Stage 2 audit", "1st surveillance audit", "2nd surveillance audit", "Recertification audit", "Internal audit"].map((x) => [x, x === audit.auditType]))}
-        </View>
-        <Text style={s.h2} minPresenceAhead={80}>Recommendation</Text>
+        <Text style={s.h2}>Recommendation</Text>
         <View style={s.table}>
           {(["complies", "minor", "evidence", "major", ...(outcome === "incomplete" ? ["incomplete"] : [])] as Outcome[]).map((o) => (
             <View key={o} style={s.row} wrap={false}>
-              <Cell w={34} style={o === outcome ? { backgroundColor: o === "complies" ? "#6fae45" : o === "minor" ? "#e0a92e" : "#c0392b" } : {}} />
+              <Cell w={34} style={o === outcome ? { backgroundColor: o === "complies" ? "#6fae45" : o === "minor" ? "#e0a92e" : "#c0392b" } : {}}><Text style={{ fontWeight: 700, color: "#fff" }}>{o === outcome ? "Yes" : ""}</Text></Cell>
               <Cell><Text><Text style={s.b}>{outcomes[o].title}: </Text>{outcomes[o].text}</Text></Cell>
             </View>
           ))}
         </View>
+        </View>
       </Page>
 
-      {open.length ? (
+      {problems.length + missing.length + better.length ? (
         <Page size="A4" style={s.page}>
           <Chrome />
           <Text style={s.h}>REGISTER OF FINDINGS</Text>
-          <View>
-            <View style={s.head} fixed>{([["Ref", 62], ["Grade", 74], ["Finding", undefined], ["Recommended action", 180]] as const).map(([h, w]) => <Cell key={h} w={w}><Text style={s.b}>{h}</Text></Cell>)}</View>
-            {open.map(({ f, also, verdict }) => (
-              <View key={f.id} style={s.row} wrap={false}>
-                <Cell w={62}><Text style={s.b}>{t(f.ref)}</Text></Cell>
-                <Cell w={74}><Text style={{ color: tone[verdict], fontWeight: 700 }}>{verdicts[verdict].label}</Text></Cell>
-                <Cell><Text style={s.b}>{t(f.title)}</Text><Text>{t(f.gap || f.comment)}</Text>{also.length ? <Text style={[s.small, { marginTop: 3 }]}>Also breaks {t(also.map((x) => x.ref).join(", "))}</Text> : null}</Cell>
-                <Cell w={180}>
-                  <Text>{t(f.recommendation || "None recorded.")}</Text>
-                  {f.action ? <Text style={[s.small, { marginTop: 3 }]}>{t([f.action.owner && `Owner: ${f.action.owner}`, f.action.due && `Due: ${date(f.action.due)}`, f.action.fixedOn && `Reported fixed: ${date(f.action.fixedOn)}`].filter(Boolean).join(". "))}</Text> : null}
-                </Cell>
-              </View>
-            ))}
-          </View>
+          {problems.length ? (
+            <>
+            <Text style={[s.h2, { marginTop: 0 }]} minPresenceAhead={80}>Problems to correct ({problems.length})</Text>
+            <View>
+              <View style={s.head} fixed>{([["Ref", 62], ["Grade", 62], ["Problem", undefined], ["Recommended action", 180]] as const).map(([h, w]) => <Cell key={h} w={w}><Text style={s.b}>{h}</Text></Cell>)}</View>
+              {problems.map(([f, ...also]) => {
+                const verdict = [f, ...also].some((x) => x.verdict === "NC_MAJOR") ? "NC_MAJOR" : f.verdict;
+                return (
+                  <View key={f.id} style={s.row} wrap={long(f)}>
+                    <Cell w={62}><Text style={s.b}>{t(f.ref)}</Text></Cell>
+                    <Cell w={62}><Text style={{ color: tone[verdict], fontWeight: 700 }}>{verdicts[verdict].label}</Text></Cell>
+                    <Cell><Text style={s.b}>{t(f.title)}</Text><Text>{t(f.gap || f.comment)}</Text>{also.length ? <Text style={[s.small, { marginTop: 3 }]}>Also breaks {t(also.map((x) => x.ref).join(", "))}</Text> : null}</Cell>
+                    <Cell w={180}><Todo f={f} /></Cell>
+                  </View>
+                );
+              })}
+            </View>
+            </>
+          ) : null}
+          {([["Evidence still needed", "What to supply", missing], ["Opportunities for improvement", "Suggestion", better]] as const).map(([title, what, list]) => list.length ? (
+            <Fragment key={title}>
+            <Text style={s.h2} minPresenceAhead={80}>{title} ({list.length})</Text>
+            <View>
+              <View style={s.head} fixed><Cell w={62}><Text style={s.b}>Ref</Text></Cell><Cell w="36%"><Text style={s.b}>Requirement</Text></Cell><Cell><Text style={s.b}>{what}</Text></Cell></View>
+              {list.map((f) => <View key={f.id} style={s.row} wrap={false}><Cell w={62}><Text style={s.b}>{t(f.ref)}</Text></Cell><Cell w="36%">{t(f.title)}</Cell><Cell><Todo f={f} /></Cell></View>)}
+            </View>
+            </Fragment>
+          ) : null)}
         </Page>
       ) : null}
 
@@ -249,7 +273,7 @@ export async function renderReport({ audit, findings, documents, logos }: State)
         <Chrome />
         <Text style={s.h}>{fw.kind === "iso" ? "DETAILS FOR CERTIFICATE PRINTING" : "DETAILS AND DECLARATIONS"}</Text>
         <View style={s.table}>
-          <Pair k="Organization name" v={t(audit.company)} /><Pair k="Physical location(s)" v={or(p.address)} /><Pair k="Scope" v={or(p.scope)} />
+          <Pair k="Organization name" v={t(audit.company)} /><Pair k="Physical location(s)" v={or(p.address)} /><Pair k="Scope" v={or(sentence(p.scope))} />
           <Pair k="Next audit type" v={or(p.nextAuditType)} /><Pair k="Next audit date" v={or(date(p.nextAuditDate))} />
         </View>
         <View style={[s.table, s.row, { marginTop: 18 }]} wrap={false}>
