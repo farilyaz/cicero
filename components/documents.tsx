@@ -14,6 +14,7 @@ const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ma
 export function Documents({ data, reload, view, go }: { data: AuditDetail; reload: () => Promise<void>; view: (v: Viewing) => void; go: (tab: string, extra?: string) => void }) {
   const { audit, documents } = data;
   const [queue, setQueue] = useState<string[]>([]);
+  const [sent, setSent] = useState<number | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [over, setOver] = useState(false);
   const locked = audit.run.status === "running";
@@ -28,7 +29,8 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
         if (f.size > DIRECT && !["localhost", "127.0.0.1"].includes(location.hostname)) {
           // Vercel caps request size, so large files go through temporary storage and are deleted once read.
           const { upload } = await import("@vercel/blob/client");
-          const b = await upload(`uploads/${audit.id}/${crypto.randomUUID()}`, f, { access: "private", handleUploadUrl: `${url}/upload`, contentType: "application/octet-stream" });
+          const b = await upload(`uploads/${audit.id}/${crypto.randomUUID()}`, f, { access: "private", handleUploadUrl: `${url}/upload`, contentType: "application/octet-stream", onUploadProgress: (p) => setSent(p.percentage < 100 ? Math.floor(p.percentage) : null) });
+          setSent(null);
           await call(`${url}/documents`, "POST", { pathname: b.pathname, name: f.name, kind });
         } else {
           const form = new FormData();
@@ -36,7 +38,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
           await call(`${url}/documents`, "POST", form);
         }
       } catch (e) { setErrors((x) => [...x, `${f.name}: ${(e as Error).message}`]); }
-      setQueue((q) => q.slice(1));
+      setSent(null); setQueue((q) => q.slice(1));
       await reload();
     }
     refreshAll();
@@ -49,7 +51,7 @@ export function Documents({ data, reload, view, go }: { data: AuditDetail; reloa
       <div onDragOver={(e) => { e.preventDefault(); if (!locked) setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); if (!locked && !queue.length) void upload([...e.dataTransfer.files]); }}
         className={`rounded-lg border-2 border-dashed px-6 py-8 text-center ${over ? "border-tyrian bg-tyrian-tint" : "border-line"}`}>
-        <p className="font-medium">{queue.length ? `Reading ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop policies, records and question sheets here"}</p>
+        <p className="font-medium">{queue.length ? `${sent === null ? "Reading" : `Uploading ${sent}% of`} ${queue[0]}${queue.length > 1 ? `, ${queue.length - 1} more to go` : ""}` : locked ? "Files are locked while the audit runs" : "Drop policies, records and question sheets here"}</p>
         <p className="mt-1 text-sm text-soft">PDF, Word, Excel, CSV, PowerPoint, text and scanned images, up to 30 MB each. Cicero keeps the text, not the files.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           {([["auto", "Upload files", accept, Upload], ["questionnaire", "Upload question sheet", ".xlsx,.csv", Sheet]] as const).map(([kind, label, types, Icon]) => (
@@ -113,7 +115,7 @@ export function DocumentViewer({ auditId, viewing, onClose }: { auditId: string;
         <div className="flex-1 overflow-y-auto px-5 py-4">
           <ErrorNote>{error}</ErrorNote>
           {doc && !doc.chunks.length ? <p className="text-soft">No text has been read from this file yet.</p> : null}
-          {doc?.chunks.map((c) => <section key={c.id} id={`chunk-${c.id}`} className={`-mx-3 rounded-md px-3 py-3 ${c.id === viewing.chunkId ? "bg-tyrian-tint" : ""}`}><h3 className="text-xs text-soft">{c.locator}</h3><p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.text}</p></section>)}
+          {doc?.chunks.map((c) => <section key={c.id} id={`chunk-${c.id}`} className={`-mx-3 rounded-md px-3 py-3 [contain-intrinsic-size:auto_36rem] [content-visibility:auto] ${c.id === viewing.chunkId ? "bg-tyrian-tint" : ""}`}><h3 className="text-xs text-soft">{c.locator}</h3><p className="mt-1 whitespace-pre-wrap break-words text-sm">{c.text}</p></section>)}
         </div>
       </div>
     </dialog>

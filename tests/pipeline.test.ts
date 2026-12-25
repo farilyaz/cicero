@@ -291,6 +291,19 @@ test("a copy brings back a deleted audit, and a tampered one is refused", async 
   assert.deepEqual([(await state(live.id)).audit.run.status, (await state(live.id)).lease.owner], ["stopped", ""]);
 });
 
+test("a long file is read from both ends, and the reader is told so", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  await add(id, "register.csv", "Asset,Owner\n" + Array.from({ length: 6000 }, (_, i) => `Laptop ${i},Owner number ${i % 40}`).join("\n"));
+  await add(id, "short.md", "Acme keeps records.");
+  const s = mock.state as unknown as { bodies: { input: string; instructions: string; text?: { format: { name: string } } }[] }, from = s.bodies.length;
+  await agents.startAudit(id); await agents.runSlice(id);
+  const seen = s.bodies.slice(from).filter((b) => b.text?.format.name === "reading");
+  const long = seen.find((b) => b.input.includes("Laptop 0 "))!, short = seen.find((b) => b.input.includes("keeps records"))!;
+  assert.ok(long.input.includes("Laptop 5999") && !long.input.includes("Laptop 3000 "), "start and end only");
+  assert.match(long.instructions, /long document of \d+ parts/);
+  assert.doesNotMatch(short.instructions, /long document/);
+});
+
 test("every standard says what to gather", async () => {
   const { frameworks } = await import("../lib/frameworks/index.ts"), { toGather } = await import("../lib/frameworks/gather.ts");
   for (const f of frameworks) {
