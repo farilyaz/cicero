@@ -84,5 +84,7 @@ export function explain(e: unknown): string {
       : "OpenAI’s rate limit was reached. Wait a minute, then continue the audit.";
     if (e.status == null) return "Couldn’t reach OpenAI. Check your internet connection, then try again.";
   }
+  // A mistake in the program. Its message helps nobody outside, and the log has it.
+  if (e instanceof TypeError || e instanceof SyntaxError || e instanceof RangeError || e instanceof ReferenceError) return "Something went wrong on the server. Try again.";
   return e instanceof Error ? e.message : String(e);
 }

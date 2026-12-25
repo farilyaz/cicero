@@ -1,12 +1,13 @@
 import { chat, type Turn } from "@/lib/assistant";
 import { api } from "@/lib/http";
 import { UserError } from "@/lib/llm";
+import { sent, shapes } from "@/lib/request";
 
 export const maxDuration = 300;
 export const POST = api(async (req) => {
-  const { message, page, past } = await req.json();
-  if (typeof message !== "string" || !message.trim()) throw new UserError("Type a message first.");
-  const turns: Turn[] = (Array.isArray(past) ? past : []).filter((t) => (t?.role === "user" || t?.role === "assistant") && typeof t.content === "string" && t.content.trim()).slice(-16).map((t) => ({ role: t.role, content: t.content.slice(0, 8000) }));
+  const { message, page, past } = await sent(req, shapes.question);
+  if (!message.trim()) throw new UserError("Type a message first.");
+  const turns: Turn[] = (past ?? []).filter((t) => t.content.trim()).slice(-16).map((t) => ({ role: t.role, content: t.content.slice(0, 8000) }));
   const enc = new TextEncoder();
   const control = new AbortController();
   req.signal.addEventListener("abort", () => control.abort());

@@ -150,7 +150,7 @@ export const updateFinding = (id: string, findingId: number, o: FindingChange, s
 
 /** Makes the same change to every one of these requirements, or to none, with a single write. */
 export async function updateFindings(id: string, findingIds: number[], o: FindingChange, source: "you" | "assistant") {
-  if (o.verdict && !(o.verdict in verdicts)) throw new UserError("Unknown verdict.");
+  if (o.verdict && !Object.hasOwn(verdicts, o.verdict)) throw new UserError("Unknown verdict.");
   let changed = false;
   const s = await edit(id, (s) => {
     const list = findingIds.map((n) => { const f = s.findings.find((x) => x.id === n); if (!f) throw new UserError("That requirement no longer exists."); return f; });

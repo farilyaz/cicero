@@ -108,6 +108,16 @@ try {
   await finish();
   await refused(/Type a message/, "/api/assistant", "POST", { message: " " });
 
+  on("tampered requests");
+  for (const [path, method, bodies] of [
+    [`${at}/findings/1`, "PATCH", [null, {}, [], { verdict: "constructor" }, { verdict: ["C"] }, { comment: 5 }]], [`${at}/findings/1/action`, "PUT", [null, {}, { due: 5 }, { fixed: "yes" }]],
+    [at, "PATCH", [null, {}, { company: 5 }, { auditType: "x" }, { profile: {} }, { profile: { attendees: [null] } }]], ["/api/audits", "POST", [null, { framework: "iso27001", company: {} }]], ["/api/assistant", "POST", [null, { message: {} }]], [`${at}/documents`, "POST", [null, { pathname: ["x"] }]],
+  ]) for (const body of bodies) await refused(/could not be read/, path, method, body);
+  const from = (site, dest) => fetch(`${B}/api/audits`, { headers: { "sec-fetch-site": site, "sec-fetch-dest": dest } }).then((r) => r.status);
+  assert.deepEqual([await from("cross-site", "image"), await from("cross-site", "document"), await from("same-origin", "empty")], [403, 200, 200]);
+  const front = await fetch(B);
+  assert.match(front.headers.get("content-security-policy") ?? "", /frame-ancestors 'self'/); assert.equal(front.headers.get("x-content-type-options"), "nosniff");
+
   on("copy, delete, restore");
   const copy = (await ok(`${at}/copy`)).bytes;
   await ok(at, "DELETE");

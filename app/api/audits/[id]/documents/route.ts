@@ -2,6 +2,7 @@ import { transcribe } from "@/lib/agents";
 import { addDocument, addDocuments, load } from "@/lib/audits";
 import { api } from "@/lib/http";
 import { UserError } from "@/lib/llm";
+import { sent, sentForm, shapes } from "@/lib/request";
 import { readBytes, remove } from "@/lib/storage";
 
 export const maxDuration = 300;
@@ -14,14 +15,14 @@ export const POST = api<{ id: string }>(async (req, { id }) => {
   let name: string, bytes: Buffer, kind: Kind, temporary = "";
   if (req.headers.get("content-type")?.includes("application/json")) {
     // Large files arrive through temporary storage, because Vercel limits request size.
-    const b = await req.json();
-    temporary = String(b.pathname ?? "");
+    const b = await sent(req, shapes.stored);
+    temporary = b.pathname;
     if (!temporary.startsWith(`uploads/${id}/`) || temporary.includes("..")) throw new UserError("That upload was not found.");
     const r = await readBytes(temporary);
     if (!r) throw new UserError("The upload didn’t arrive. Try again.");
-    [name, bytes, kind] = [String(b.name ?? "file"), r.data, kindOf(b.kind)];
+    [name, bytes, kind] = [b.name || "file", r.data, kindOf(b.kind)];
   } else {
-    const form = await req.formData();
+    const form = await sentForm(req);
     const files = form.getAll("file").filter((f) => f instanceof File);
     if (files.length > 1) {
       if (files.length > 10) throw new UserError("Send at most 10 files at a time.");
