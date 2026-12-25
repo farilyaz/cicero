@@ -460,8 +460,9 @@ test("custom audits, wrapping, search and bad files", async () => {
   assert.equal(blank.status, "failed", "an unreadable scan is not reported as ready");
   await assert.rejects(add(b.id, "old.doc", "x"), /docx/);
   await assert.rejects(add(b.id, "sheet.csv", "a,b\n1,2", "questionnaire"), /question column/);
-  const { explain } = await import("../lib/llm.ts"), { BlobStoreSuspendedError } = await import("@vercel/blob");
+  const { explain } = await import("../lib/llm.ts"), { BlobError, BlobStoreSuspendedError } = await import("@vercel/blob");
   assert.match(explain(new BlobStoreSuspendedError()), /not deleted/);
+  assert.match(explain(new BlobError("Failed to fetch blob: 403 Forbidden")), /not deleted/);
   assert.equal(storage.strongTag('W/"abc"'), '"abc"');
   await assert.rejects(store.load("../../etc"), /no longer exists/);
 });

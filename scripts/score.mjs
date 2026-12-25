@@ -1,8 +1,11 @@
 // Scores the grading against a made-up company with planted failures. It uses the real AI, about $0.02 to $0.05 a run:
-//   SITE=https://your-site npm run score -- <gdpr or soc2> <runs> [existing audit id]
+//   SITE=http://localhost:4310 npm run score -- <gdpr or soc2> <runs> [existing audit id]
 // Delete the test audit afterwards.
+// Use a copy that runs on your own computer. A hosted one pays about 20 storage writes a run, and Vercel's free plan locks
+// all storage for 30 days after 2,000 in a month.
 const B = process.env.SITE;
 if (!B) { console.error("Set SITE to the address of a running Cicero."); process.exit(1); }
+if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(B) && process.env.USE_HOSTED !== "yes") { console.error("This would use up the hosted site’s storage allowance. Run Cicero locally, or set USE_HOSTED=yes."); process.exit(1); }
 const [which = "gdpr", runs = 1, given] = process.argv.slice(2);
 if (!["gdpr", "soc2"].includes(which)) { console.error("Choose gdpr or soc2."); process.exit(1); }
 const { framework, company, leaveOut, docs, key, planted } = await import(`./score/${which}.mjs`);
