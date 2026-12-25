@@ -56,6 +56,7 @@ export function Assistant({ onClose }: { onClose: () => void }) {
       const res = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, page: `${path}?${params}`, past: (messages ?? []).map(plain) }), signal: control.signal });
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? "Cicero couldn’t answer. Try again.");
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let finished = false;
       for (let buffer = ""; ;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -65,9 +66,11 @@ export function Assistant({ onClose }: { onClose: () => void }) {
           const e = JSON.parse(l) as AssistantEvent;
           if (e.type === "navigate") router.push(e.path);
           else if (e.type === "refresh") refreshAll();
-          else if (e.type !== "done") append(e);
+          else if (e.type === "done") finished = true;
+          else append(e);
         }
       }
+      if (!finished) throw new Error("The connection dropped before the answer was complete. Check what was done, then ask again.");
     } catch (e) {
       if (!control.signal.aborted) append({ type: "error", text: e instanceof Error ? e.message : String(e) });
     }
