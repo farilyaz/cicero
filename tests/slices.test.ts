@@ -14,7 +14,7 @@ test("an audit longer than one function call hands itself on and finishes", asyn
   const store = await import("../lib/audits.ts"), agents = await import("../lib/agents.ts");
   try {
     const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
-    await store.addDocument(id, "p.md", Buffer.from("Multi-factor authentication is mandatory for all staff."), "auto", async () => []);
+    await store.addDocument(id, "p.md", Buffer.from("Multi-factor authentication is mandatory for all staff."), "auto", async () => ({ parts: [], unsure: [] }));
     await agents.startAudit(id);
     let slices = 1;
     while (await agents.runSlice(id)) slices++;

@@ -18,7 +18,7 @@ before(async () => {
 });
 after(() => { mock.server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-const add = (id: string, name: string, body: string | Buffer, kind: "auto" | "questionnaire" = "auto") => store.addDocument(id, name, Buffer.from(body), kind, async () => [{ locator: "page 1", text: "Transcribed page." }]);
+const add = (id: string, name: string, body: string | Buffer, kind: "auto" | "questionnaire" = "auto") => store.addDocument(id, name, Buffer.from(body), kind, async () => ({ parts: [{ locator: "page 1", text: "Transcribed page." }], unsure: [] }));
 const state = async (id: string) => (await store.load(id)).data;
 async function sheet(rows: string[][]) { const wb = new ExcelJS.Workbook(); wb.addWorksheet("Q").addRows(rows); return Buffer.from(await wb.xlsx.writeBuffer()); }
 
@@ -456,7 +456,7 @@ test("custom audits, wrapping, search and bad files", async () => {
 
   const b = await store.createAudit({ framework: "soc2", company: "Acme", leaveOut: ["privacy"] });
   assert.equal((await state(b.id)).findings.some((f) => /^P\d/.test(f.ref)), false);
-  const blank = await store.addDocument(b.id, "blurred.png", Buffer.from("x"), "auto", async () => [{ locator: "page 1", text: "[illegible]" }]);
+  const blank = await store.addDocument(b.id, "blurred.png", Buffer.from("x"), "auto", async () => ({ parts: [{ locator: "page 1", text: "[illegible]" }], unsure: [] }));
   assert.equal(blank.status, "failed", "an unreadable scan is not reported as ready");
   await assert.rejects(add(b.id, "old.doc", "x"), /docx/);
   await assert.rejects(add(b.id, "sheet.csv", "a,b\n1,2", "questionnaire"), /question column/);

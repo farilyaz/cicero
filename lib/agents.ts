@@ -5,6 +5,7 @@ import type { State } from "./audits.ts";
 import { findSteering, normalize, renderChunks, searcher, terms, verifyQuotes, withhold, type Chunk } from "./evidence.ts";
 import { getFramework } from "./frameworks/index.ts";
 import { UserError, apiKey, ask, explain } from "./llm.ts";
+import { joinTables, scanBlocks, tableParts } from "./joined-tables.ts";
 import { extOf, imageTypes, split, type Part } from "./parse-files.ts";
 import { Conflict, readJson, update, writeJson } from "./storage.ts";
 import {
@@ -328,26 +329,33 @@ async function readDocuments(ctx: Ctx, begin: (left: number) => () => void) {
   });
 }
 
+export type Scan = { parts: Part[]; /** Pages with a table that could not be counted. */ unsure: number[] };
+
 /** Reads scanned pages at upload time, so the file itself never has to be stored. Long scans go in runs of pages. */
-export async function transcribe(name: string, bytes: Buffer, pages: number[]): Promise<Part[]> {
+export async function transcribe(name: string, bytes: Buffer, pages: number[]): Promise<Scan> {
   if (pages.length > 60) throw new UserError("This file has more than 60 scanned pages. Split it, or upload a version with selectable text.");
   const data = bytes.toString("base64"), type = imageTypes[extOf(name)];
   const read = (want: number[]) => metered(async (usage) => {
     const r = await ask({
       name: "transcript", schema: Transcript, effort: "low", usage,
-      instructions: `Transcribe scanned pages exactly as written. Do not summarize or correct them. Mark unreadable words as [illegible]. Keep each table row on one line, with cells separated by " | ". ${DATA_RULE}`,
+      instructions: `Transcribe scanned pages exactly as written. Do not summarize or correct them. Mark unreadable words as [illegible]. Keep each table row on one line, with cells separated by " | ", and give every row of a table the same number of cells: write (blank) for an empty cell, and repeat the value of a merged cell on each row it covers. Copy every row. ${DATA_RULE}`,
       input: [{ role: "user", content: [
         type ? { type: "input_image", image_url: `data:${type};base64,${data}`, detail: "high" } : { type: "input_file", filename: "scan.pdf", file_data: `data:application/pdf;base64,${data}` },
         { type: "input_text", text: type ? "This is page 1." : `Transcribe only page ${want.join(", ")} of the file, counting from 1.` },
       ] }],
     });
-    return r.pages.filter((p) => type || want.includes(p.page)).flatMap((p) => split(p.text, `page ${type ? 1 : p.page}, from scan`));
+    return r.pages.filter((p) => type || want.includes(p.page)).map((p) => ({ page: type ? 1 : p.page, text: p.text }));
   });
-  const groups = batches(pages, 6), out: Part[][] = [];
+  const groups = batches(pages, 6), out: { page: number; text: string }[][] = [];
   // Saved at once, even if a page fails: this function may shut down before a small amount would be written.
   try { await Promise.all(Array.from({ length: Math.min(CONCURRENCY, groups.length) }, async (_, w) => { for (let i = w; i < groups.length; i += CONCURRENCY) out[i] = await read(groups[i]); })); }
   finally { await recordSpend(0, true); }
-  return out.flat();
+  const all = out.flat().sort((a, b) => a.page - b.page);
+  const { tables, unsure } = joinTables(scanBlocks(all), pages.filter((n) => !all.some((p) => p.page === n)));
+  return {
+    parts: [...all.flatMap((p) => split(p.text, `page ${p.page}, from scan`)), ...tableParts(tables, (from, to) => `table on page ${from}${to > from ? `–${to}` : ""}, from scan`, "Read from a scan, so single values may have been misread.\n")],
+    unsure,
+  };
 }
 
 /** The passages that set limits and duties, so checks can follow the company's own rules. */

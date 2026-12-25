@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import { extractTextItems, getDocumentProxy } from "unpdf";
+import { joinTables, tableParts, type Block } from "./joined-tables.ts";
 import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTable, tally, type Row } from "./tables.ts";
 
@@ -218,6 +219,24 @@ function wordTables(html: string): { html: string; parts: Part[] } {
   return { html: shown, parts };
 }
 
+/** Takes the tables out of a slide. Each row becomes one line of text, with its empty cells marked. */
+function slideTables(xml: string, page: number): { xml: string; blocks: Block[] } {
+  const blocks: Block[] = [];
+  const shown = xml.replace(/<a:tbl>([\s\S]*?)<\/a:tbl>/g, (_, inner: string) => {
+    const html = [...inner.matchAll(/<a:tr\b[^>]*>([\s\S]*?)<\/a:tr>/g)].map(([, tr]) => `<tr>${[...tr.matchAll(/<a:tc\b([^>]*?)(?:\/>|>([\s\S]*?)<\/a:tc>)/g)].map(([, attrs, body = ""]) => {
+      // The rest of a merged cell is there as an empty cell of its own. gridOf puts the value in its place.
+      if (/\b[hv]Merge="(1|true)"/.test(attrs)) return "";
+      const span = (k: string) => new RegExp(`\\b${k}="(\\d+)"`).exec(attrs)?.[1] ?? "1";
+      return `<td colspan="${span("gridSpan")}" rowspan="${span("rowSpan")}">${body.replace(/<\/a:p>|<a:br\b[^>]*>/g, " ").replace(/<[^>]+>/g, "")}</td>`;
+    }).join("")}</tr>`).join("");
+    const rows = gridOf(html).map((r) => r.cells), wide = Math.max(0, ...rows.map((r) => r.length));
+    blocks.push({ page, rows });
+    const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return rows.map((r) => `<a:p><a:r><a:t>${esc((wide < 3 || r.filter(Boolean).length < 2 ? r.filter(Boolean) : r.map((c) => c || BLANK)).join(" | "))}</a:t></a:r></a:p>`).join("");
+  });
+  return { xml: shown, blocks };
+}
+
 /** Turns a library's complaint into something a person can act on. */
 export async function parseFile(...args: Parameters<typeof read>): ReturnType<typeof read> {
   try { return await read(...args); } catch (e) {
@@ -272,15 +291,19 @@ async function read(name: string, bytes: Buffer, kind: "auto" | "evidence" | "qu
   if (ext === "pptx") {
     const zip = await JSZip.loadAsync(bytes);
     const slides = Object.keys(zip.files).map((f) => /^ppt\/slides\/slide(\d+)\.xml$/.exec(f)).filter((m) => m != null).sort((a, b) => +a[1] - +b[1]);
-    const parts: Part[] = [];
+    const parts: Part[] = [], blocks: Block[] = [];
     for (const m of slides) {
-      parts.push(...split(xmlText(await zip.file(m[0])!.async("string"), "a"), `slide ${m[1]}`));
+      const slide = slideTables(await zip.file(m[0])!.async("string"), +m[1]);
+      blocks.push(...slide.blocks);
+      parts.push(...split(xmlText(slide.xml, "a"), `slide ${m[1]}`));
       const rels = await zip.file(`ppt/slides/_rels/slide${m[1]}.xml.rels`)?.async("string");
       const notes = /notesSlides\/(notesSlide\d+\.xml)/.exec(rels ?? "")?.[1];
       const said = notes ? xmlText((await zip.file(`ppt/notesSlides/${notes}`)?.async("string")) ?? "", "a").replace(/^\d+$/gm, "") : "";
       parts.push(...split(said, `slide ${m[1]}, speaker notes`));
     }
-    return { ...none, parts, pages: slides.length };
+    const { tables, unsure } = joinTables(blocks);
+    parts.push(...tableParts(tables, (from, to) => `table on slide ${from}${to > from ? `–${to}` : ""}`));
+    return { ...none, parts, pages: slides.length, unsure };
   }
   if (ext === "txt" || ext === "md") {
     const parts = split(decode(bytes), "");

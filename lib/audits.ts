@@ -175,7 +175,7 @@ export async function setAction(id: string, findingId: number, o: { owner?: stri
 }
 
 /** Reads the file, keeps its text and lets the file itself go. */
-export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer, pages: number[]) => Promise<Part[]>): Promise<Doc> {
+export async function addDocument(id: string, name: string, bytes: Buffer, kind: "auto" | "evidence" | "questionnaire", transcribe: (name: string, bytes: Buffer, pages: number[]) => Promise<{ parts: Part[]; unsure: number[] }>): Promise<Doc> {
   const { data: before } = await load(id);
   if (before.audit.run.status === "running") throw new UserError("Wait for the audit to finish, or stop it, before adding files.");
   const hash = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 32);
@@ -184,7 +184,9 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
   const safe = path.basename(name).slice(0, 200) || "file";
   const parsed = await parseFile(safe, bytes, kind);
   // A scan that came back as nothing but [illegible] marks was not read.
-  const scans = parsed.scanned.length ? (await transcribe(safe, bytes, parsed.scanned)).filter((p) => /[\p{L}\p{N}]/u.test(p.text.replace(/\[illegible\]/gi, ""))) : [];
+  const read = parsed.scanned.length ? await transcribe(safe, bytes, parsed.scanned) : { parts: [], unsure: [] };
+  const unsure = [...(parsed.unsure ?? []), ...read.unsure].sort((a, b) => a - b), place = /\.pptx$/i.test(safe) ? "slide" : "page";
+  const scans = read.parts.filter((p) => /[\p{L}\p{N}]/u.test(p.text.replace(/\[illegible\]/gi, "")));
   const pageOf = (p: Part) => Number(/\d+/.exec(p.locator)?.[0] ?? 0);
   const parts = scans.length ? [...parsed.parts, ...scans].sort((a, b) => pageOf(a) - pageOf(b)) : parsed.parts;
   const missed = parsed.scanned.filter((n) => !scans.some((p) => pageOf(p) === n));
@@ -194,7 +196,7 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
     id: docId, auditId: id, no: 0, name: safe, hash, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
     error: chars || parsed.questions.length ? [
       missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "",
-      parsed.unsure?.length ? `A table on page ${parsed.unsure.slice(0, 12).join(", ")}${parsed.unsure.length > 12 ? " and others" : ""} was read as plain text, because its rows could not be told apart for certain. To have every row checked, upload the Excel or Word original.` : "",
+      unsure.length ? `A table on ${place} ${unsure.slice(0, 12).join(", ")}${unsure.length > 12 ? " and others" : ""} was read as plain text, because its rows could not be told apart for certain. To have every row checked, upload it as an Excel file.` : "",
     ].filter(Boolean).join(" ") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
   };
   // Each part is numbered within its file.
