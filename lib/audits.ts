@@ -200,6 +200,7 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
   const doc: Doc = {
     id: docId, auditId: id, no: 0, name: safe, hash, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
     error: chars || parsed.questions.length ? [
+      parsed.note ?? "",
       missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "",
       unsure.length ? `A table on ${place} ${unsure.slice(0, 12).join(", ")}${unsure.length > 12 ? " and others" : ""} was read as plain text, because its rows could not be told apart for certain. To have every row checked, upload it as an Excel file.` : "",
     ].filter(Boolean).join(" ") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,

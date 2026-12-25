@@ -6,7 +6,7 @@ import { joinTables, tableParts, type Block } from "./joined-tables.ts";
 import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
 import { joinMarks, showMarkup } from "./word.ts";
-import { blocksOf, findQuestions, questionsIn, type ParsedQuestion } from "./workbooks.ts";
+import { blocksOf, findQuestions, hiddenNote, questionsIn, type ParsedQuestion } from "./workbooks.ts";
 
 export type Part = {
   locator: string; text: string;
@@ -14,7 +14,7 @@ export type Part = {
   /** Row numbers and cells, on the parts that hold its records. */ cells?: [number, string[]][];
 };
 export type Parsed = { parts: Part[]; pages: number; /** Pages with no text layer, which must be read as images. */
-  scanned: number[]; /** Pages with a table whose rows could not be told apart for certain. */ unsure?: number[]; questions: ParsedQuestion[] };
+  /** Something the person who uploaded the file should know. */ note?: string; scanned: number[]; /** Pages with a table whose rows could not be told apart for certain. */ unsure?: number[]; questions: ParsedQuestion[] };
 
 export const imageTypes: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
 export const accepted = ["pdf", "docx", "xlsx", "xlsm", "csv", "txt", "md", "pptx", ...Object.keys(imageTypes)];
@@ -81,9 +81,11 @@ export function parseCsv(text: string): string[][] {
 
 function sheetParts(wb: ExcelJS.Workbook): Part[] {
   const out: Part[] = [], blocks = blocksOf(wb), tables = findTables(blocks.map((b) => b.rows));
-  blocks.forEach(({ sheet, where, rows, said }, k) => {
+  blocks.forEach(({ sheet, where, rows, said, hidden }, k) => {
     const table = tables[k], records = new Set(table?.rows);
-    if (table) out.push(...split(tally(table), `${sheet}${where && `, ${where}`}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head })));
+    const unseen = table?.rows.filter((r) => hidden.rows.has(r.n)).length ?? 0, covered = hidden.columns.map((c) => table?.head[c]).filter(Boolean);
+    const aside = [unseen && `${unseen} of the ${table!.rows.length} rows ${unseen === 1 ? "is" : "are"} hidden in the file. They are included in these figures.`, covered.length && `Columns hidden in the file: ${covered.join(" | ")}.`].filter(Boolean);
+    if (table) out.push(...split([tally(table), ...aside].join("\n"), `${sheet}${where && `, ${where}`}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head })));
     const heading = table ? `Columns: ${table.head.filter(Boolean).join(" | ")}` : "";
     const repeat = heading && heading.length <= 600 ? heading : "", columns = where.includes("columns") ? `, ${where.slice(where.indexOf("columns"))}` : "";
 
@@ -95,7 +97,7 @@ function sheetParts(wb: ExcelJS.Workbook): Part[] {
     for (const r of rows) {
       // An empty cell is said out loud. Left out, a missing owner would look like a shorter row.
       const values = (records.has(r) ? r.cells.map((c, i) => c || (table!.head[i] ? BLANK : "")).concat(table!.head.slice(r.cells.length).map((h) => (h ? BLANK : ""))) : r.cells).filter(Boolean).join(" | ");
-      const line = [values, ...(said.get(r.n) ?? [])].join(" ");
+      const line = [values, ...(hidden.rows.has(r.n) ? ["[hidden row]"] : []), ...(said.get(r.n) ?? [])].join(" ");
       if (size + line.length + repeat.length > MAX - 20) flush();
       if (!lines.length) first = r.n;
       if (records.has(r)) cells.push([r.n, r.cells]);
@@ -204,9 +206,9 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
   if (ext === "xlsx" || ext === "xlsm" || ext === "csv") {
     const wb = await loadWorkbook(bytes, ext);
     const questions = kind === "evidence" ? [] : findQuestions(wb);
-    if (questions.length && (kind === "questionnaire" || isAsking(questions))) return { parts: answered(questions), pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
+    if (questions.length && (kind === "questionnaire" || isAsking(questions))) return { note: hiddenNote(wb, false), parts: answered(questions), pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
     if (kind === "questionnaire") throw new Error("No question column found. Give the column a heading such as “Question” or “Requirement”.");
-    return { ...none, parts: sheetParts(wb), pages: wb.worksheets.length };
+    return { ...none, note: hiddenNote(wb, true), parts: sheetParts(wb), pages: wb.worksheets.length };
   }
   if (kind === "questionnaire" && ext !== "docx") throw new Error("Question sheets must be Excel, CSV or Word (.docx) files.");
 

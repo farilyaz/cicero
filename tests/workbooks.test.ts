@@ -55,3 +55,31 @@ test("a heading in two rows becomes one", async () => {
   assert.deepEqual(p.parts[0].head, ["Clause", "Requirement", "Assessment: Compliant (Y/N)", "Assessment: Evidence"]);
   assert.deepEqual(tables(p), ["3"]);
 });
+
+test("hidden rows, columns and sheets are read, and people are told", async () => {
+  const p = await read((ws, wb) => {
+    ws.addRows([["Name", "Role", "Left on", "Account"], ["Ann", "Engineer", "", "active"], ["Bo", "Analyst", "2026-01-05", "active"], ["Cy", "Manager", "", "active"], ["Di", "Support", "", "active"]]);
+    ws.getRow(3).hidden = true; ws.getColumn(3).hidden = true; ws.getColumn(9).hidden = true; ws.getRow(40).hidden = true;
+    const old = wb.addWorksheet("Old list"); old.state = "veryHidden"; old.addRows([["Name", "Role"], ["Ed", "Driver"], ["Flo", "Cook"]]);
+    wb.addWorksheet("Empty").state = "hidden";
+  });
+  assert.equal(p.note, "Hidden in this file, but read by Cicero: 1 row and column C on “Sheet”; the sheet “Old list”.");
+  const text = p.parts.map((x) => x.text).join("\n");
+  assert.match(text, /Bo \| Analyst \| 2026-01-05 \| active \[hidden row\]/);
+  assert.equal(text.match(/\[hidden row\]/g)!.length, 1);
+  assert.match(text, /1 of the 4 rows is hidden in the file/);
+  assert.match(text, /Columns hidden in the file: Left on\./);
+  const seen = await read((ws) => { ws.addRows([["Name", "Role", "Team"], ["Ann", "Engineer", "Ops"], ["Bo", "Analyst", "Ops"]]); });
+  assert.equal(seen.note, "");
+  assert.doesNotMatch(seen.parts.map((x) => x.text).join("\n"), /hidden/);
+});
+
+test("the lists behind a question sheet's menus are not reported as hidden content", async () => {
+  const p = await read((ws, wb) => {
+    ws.addRows([["No.", "Question", "Answer"], ["1", "Do you review access every quarter?", "Yes"], ["2", "Do you test your backups?", "Yes"], ["3", "Is MFA used everywhere?", "No"]]);
+    ws.getRow(3).hidden = true;
+    const lists = wb.addWorksheet("Lists"); lists.state = "hidden"; lists.addRows([["Yes"], ["No"]]);
+  });
+  assert.equal(p.kind, "questionnaire");
+  assert.equal(p.note, "Hidden in this file, but read by Cicero: 1 row on “Sheet”.");
+});

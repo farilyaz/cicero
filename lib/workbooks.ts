@@ -3,7 +3,7 @@ import type { Row } from "./tables.ts";
 
 export type ParsedQuestion = { sheet: string; row: number; ref: string; question: string; given: string };
 /** One table or block of text on a sheet. `where` names its place when the sheet holds several. */
-export type SheetBlock = { sheet: string; where: string; rows: Row[]; /** Comments pinned to cells, by row. */ said: Map<number, string[]> };
+export type SheetBlock = { sheet: string; where: string; rows: Row[]; /** Comments pinned to cells, by row. */ said: Map<number, string[]>; /** What a person opening the sheet would not see. */ hidden: { rows: Set<number>; columns: number[] } };
 
 const two = (n: number) => String(n).padStart(2, "0");
 /** Old templates draw ticks and crosses with symbol fonts, where the letter underneath means nothing. */
@@ -121,6 +121,29 @@ const comment = (cell: ExcelJS.Cell) => {
   return text.replace(/^\[Threaded comment\][\s\S]*?Comment:\s*/i, "").replace(/\s+/g, " ").trim();
 };
 
+/** Filled rows and columns that are hidden from view. They still count, but people should know. */
+function hiddenIn(ws: ExcelJS.Worksheet, rows: Row[]): { rows: Set<number>; columns: number[] } {
+  const wide = Math.max(0, ...rows.map((r) => r.cells.length));
+  return {
+    rows: new Set(rows.filter((r) => ws.getRow(r.n).hidden).map((r) => r.n)),
+    columns: Array.from({ length: wide }, (_, c) => c).filter((c) => ws.getColumn(c + 1).hidden && rows.some((r) => r.cells[c])),
+  };
+}
+
+/** One sentence for the person who uploaded the file, or nothing. Hidden sheets of a question sheet are not read at all. */
+export function hiddenNote(wb: ExcelJS.Workbook, sheetsToo: boolean): string {
+  const found: string[] = [], count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  for (const ws of wb.worksheets) {
+    const rows = rowsOf(ws);
+    if (!rows.length) continue;
+    if (ws.state && ws.state !== "visible") { if (sheetsToo) found.push(`the sheet “${ws.name}”`); continue; }
+    const h = hiddenIn(ws, rows), what = [h.rows.size && count(h.rows.size, "row"), h.columns.length && `${h.columns.length === 1 ? "column" : "columns"} ${h.columns.map(letter).join(", ")}`].filter(Boolean).join(" and ");
+    if (what) found.push(`${what} on “${ws.name}”`);
+  }
+  const more = found.length - 6;
+  return found.length ? `Hidden in this file, but read by Cicero: ${found.slice(0, 6).join("; ")}${more > 0 ? `; and more on ${count(more, "other sheet")}` : ""}.` : "";
+}
+
 /** Every table and block of text in the workbook. */
 export function blocksOf(wb: ExcelJS.Workbook): SheetBlock[] {
   return wb.worksheets.flatMap((ws) => {
@@ -131,11 +154,11 @@ export function blocksOf(wb: ExcelJS.Workbook): SheetBlock[] {
       const text = comment(cell);
       if (text) said.set(n, [...(said.get(n) ?? []), `[comment on cell ${cell.address}: ${text}]`]);
     }));
-    const at = [0, ...breaks(ws, rows)];
+    const hidden = hiddenIn(ws, rows), at = [0, ...breaks(ws, rows)];
     return at.flatMap((from, i) => {
       const part = rows.slice(from, at[i + 1]), halves = sides(part);
       return halves.map((h, k): SheetBlock => ({
-        sheet, rows: h.rows, said: k ? new Map() : said,
+        sheet, rows: h.rows, said: k ? new Map() : said, hidden: { rows: hidden.rows, columns: hidden.columns.filter((c) => c >= h.from && c < h.to) },
         where: [at.length > 1 && `rows ${part[0].n}–${part.at(-1)!.n}`, halves.length > 1 && `columns ${letter(h.from)}–${letter(h.to - 1)}`].filter(Boolean).join(", "),
       }));
     });
