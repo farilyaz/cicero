@@ -69,6 +69,7 @@ export function createMock({ delay = 0 } = {}) {
     if (delay) await new Promise((r) => setTimeout(r, delay));
     const json = (o, code = 200) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
     if (req.method === "GET") return json({ id: req.url.split("/").pop(), object: "model" });
+    if (!raw) return json({}); // a browser looking in
     const body = JSON.parse(raw);
     if (!body.stream && Array.isArray(body.input)) { const c = body.input[0].content; body.shared = c[0].prompt_cache_breakpoint ? c[0].text : ""; if (body.shared) body.input = c.map((x) => x.text).join(""); }
     state.bodies.push(body);
