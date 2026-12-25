@@ -106,7 +106,7 @@ export async function kick(origin: string, id: string) {
 }
 
 /** Marks the audit as running. The caller then starts the first slice. */
-export async function startAudit(id: string, actor = "You") {
+export async function startAudit(id: string, actor = "You", gapsOnly = false) {
   if (!apiKey()) throw new UserError("OPENAI_API_KEY isn’t set. Add it in Vercel, then redeploy.");
   const r = await update<State>(store.stateKey(id), null, (s) => {
     const { run } = s.audit;
@@ -116,20 +116,31 @@ export async function startAudit(id: string, actor = "You") {
     // A stopped or failed run continues where it left off. A finished one starts over, keeping people's decisions.
     const resume = run.status === "stopped" || run.status === "failed";
     if (!resume) {
-      for (const f of s.findings) if (f.source !== "you" && f.source !== "assistant") Object.assign(f, structuredClone(store.blank));
-      for (const q of s.questions) Object.assign(q, { answer: "", status: "", evidence: [] });
-      // Read the documents afresh too, and drop details an earlier run filled in. Details a person typed stay.
-      for (const d of s.documents) Object.assign(d, { docType: "", summary: "", steering: [] });
-      for (const k of s.audit.profile.autofilled) s.audit.profile[k as "scope"] = "";
-      s.audit.profile.autofilled = [];
+      const files = new Set(s.documents.map((d) => d.id));
+      const sound = (x: { evidence: { documentId: string }[] }) => x.evidence.every((e) => files.has(e.documentId));
+      for (const f of s.findings) {
+        f.prior = f.verdict;
+        if (f.source === "you" || f.source === "assistant") continue;
+        // A result that already passed stays, unless the file it relied on is gone.
+        if (gapsOnly && (f.verdict === "C" || f.verdict === "NA") && sound(f)) continue;
+        Object.assign(f, structuredClone(store.blank));
+      }
+      for (const q of s.questions) if (!gapsOnly || q.status !== "answered" || !sound(q)) Object.assign(q, { answer: "", status: "", evidence: [] });
+      if (!gapsOnly) {
+        // Read the documents afresh too, and drop details an earlier run filled in. Details a person typed stay.
+        for (const d of s.documents) Object.assign(d, { docType: "", summary: "", steering: [] });
+        for (const k of s.audit.profile.autofilled) s.audit.profile[k as "scope"] = "";
+        s.audit.profile.autofilled = [];
+      }
     }
     s.audit.conclusion = null;
     s.audit.run = {
       status: "running", startedAt: new Date().toISOString(), finishedAt: "", error: "", usage: resume ? run.usage : { ...emptyUsage },
-      stages: resume ? run.stages : stageKeys.map((key) => ({ key, status: "waiting", done: 0, total: 0 })),
+      // Files may have been added since, so every stage looks again for work it has not done.
+      stages: resume ? run.stages.map((x) => ({ ...x, status: "waiting" as const })) : stageKeys.map((key) => ({ key, status: "waiting", done: 0, total: 0 })),
     };
     s.lease = { owner: "", until: 0, attempts: 0 };
-    store.note(s, actor, resume ? "Continued the audit" : "Started the audit");
+    store.note(s, actor, resume ? "Continued the audit" : gapsOnly ? "Started a check of the gaps" : "Started the audit");
   });
   if (!r) throw new UserError("That audit no longer exists.");
   await store.syncIndex(r.data);

@@ -47,7 +47,7 @@ const tools = {
     send({ type: "navigate", path: `/audits/${audit.id}` });
     return { id: audit.id, next: "The user now needs to upload documents on the Documents tab." };
   }),
-  start_audit: tool("Start or continue the audit agents. Runs in the background and spends API credit.", z.object({ audit_id: auditId }), () => "Started the audit", async (a, _, origin) => { await startAudit(a.audit_id, "Assistant"); await kick(origin, a.audit_id); return "Started."; }),
+  start_audit: tool("Start or continue the audit agents. Runs in the background and spends API credit. On a finished audit, gaps_only keeps results that passed and checks the rest again, which suits newly added documents.", z.object({ audit_id: auditId, gaps_only: z.boolean() }), (a) => (a.gaps_only ? "Started a check of the gaps" : "Started the audit"), async (a, _, origin) => { await startAudit(a.audit_id, "Assistant", a.gaps_only); await kick(origin, a.audit_id); return "Started."; }),
   stop_audit: tool("Stop a running audit. It can be continued later.", z.object({ audit_id: auditId }), () => "Stopped the audit", async (a) => { await stopAudit(a.audit_id); return "Stopped."; }),
   update_finding: tool("Change a requirement's verdict or text. Use only when the user asks for that change. Null keeps the current value.", z.object({ audit_id: auditId, ref: z.string(), verdict: z.enum(verdictKeys).nullable(), comment: z.string().nullable(), gap: z.string().nullable(), recommendation: z.string().nullable() }), (a) => `Updated ${a.ref}`, async (a) => {
     const f = await byRef(a.audit_id, a.ref);

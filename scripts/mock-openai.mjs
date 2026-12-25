@@ -45,7 +45,7 @@ function assistant(input) {
   if (last.type === "function_call_output") return { text: `Done. The tool returned ${last.output.length} characters.` };
   const page = /\/audits\/(\w{8})/.exec(last.content)?.[1];
   const call = (name, args) => ({ call: { name, args } });
-  if (/start|run/i.test(last.content) && page) return call("start_audit", { audit_id: page });
+  if (/start|run/i.test(last.content) && page) return call("start_audit", { audit_id: page, gaps_only: /gap/i.test(last.content) });
   if (/A\.5\.15/.test(last.content) && page) return call("open_page", { page: "audit", audit_id: page, tab: null, ref: "A.5.15" });
   if (/scope/i.test(last.content) && page) return call("update_details", { audit_id: page, fields: [{ field: "leadAuditor", value: "Test Auditor" }] });
   return { text: "**Hello.** I can:\n- run audits\n- open findings" };

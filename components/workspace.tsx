@@ -38,10 +38,12 @@ export function Workspace({ id }: { id: string }) {
   ] as const;
   const tab = tabs.find(([k]) => k === params.get("tab"))?.[0] ?? "overview";
   const go = (next: string, extra = "") => router.replace(`/audits/${id}?tab=${next}${extra}`, { scroll: false });
-  const run = async (method: "POST" | "DELETE") => {
+  const run = async (method: "POST" | "DELETE", only = "") => {
     setProblem(""); setAsking(false);
-    try { await call(`/api/audits/${id}/run`, method); if (method === "POST") go("overview"); refreshAll(); } catch (e) { setProblem((e as Error).message); }
+    try { await call(`/api/audits/${id}/run${only}`, method); if (method === "POST") go("overview"); refreshAll(); } catch (e) { setProblem((e as Error).message); }
   };
+  const gaps = findings.filter((f) => f.source === "agent" && f.verdict !== "C" && f.verdict !== "NA").length;
+  const added = documents.filter((d) => audit.run.finishedAt && d.createdAt > audit.run.finishedAt).length;
   const resumable = ["stopped", "failed"].includes(audit.run.status);
 
   return (
@@ -58,10 +60,12 @@ export function Workspace({ id }: { id: string }) {
       </header>
       {asking ? (
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg bg-wash px-4 py-3 text-sm">
-          <p className="mr-auto">Every requirement will be checked again with the current documents. Results you changed yourself are kept.</p>
-          <button className="btn btn-primary" onClick={() => run("POST")}>Run again</button><button className="btn" onClick={() => setAsking(false)}>Cancel</button>
+          <p className="w-full max-w-prose">{gaps ? `${gaps} ${gaps === 1 ? "requirement has" : "requirements have"} not fully passed. Checking only those keeps the results that did. ` : ""}Results you changed yourself are always kept.</p>
+          {gaps ? <button className="btn btn-primary" onClick={() => run("POST", "?gaps")}>Check gaps only</button> : null}
+          <button className={gaps ? "btn" : "btn btn-primary"} onClick={() => run("POST")}>Check everything</button><button className="btn" onClick={() => setAsking(false)}>Cancel</button>
         </div>
       ) : null}
+      {added && status === "done" && !asking ? <p className="mt-4 rounded-lg bg-wash px-4 py-3 text-sm">{added === 1 ? "1 file was" : `${added} files were`} added since the last run. Run again to use {added === 1 ? "it" : "them"}.</p> : null}
       {problem ? <div className="mt-4"><ErrorNote>{problem} {problem.includes("Settings") ? <Link href="/settings" className="font-medium underline">Open Settings</Link> : null}</ErrorNote></div> : null}
       <div role="tablist" aria-label="Audit" className="sticky top-0 z-10 -mx-2 mt-6 flex overflow-x-auto border-b border-line bg-white">
         {tabs.map(([key, label, n]) => (

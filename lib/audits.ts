@@ -186,7 +186,9 @@ export async function removeDocument(id: string, docId: string) {
 export async function documentText(id: string, doc: Doc): Promise<Chunk[]> {
   if (!doc.chars) return [];
   const r = await readJson<Part[]>(textKey(id, doc.id), false);
-  return (r?.data ?? []).map((c, i) => ({ ...c, id: doc.no * 10_000 + i, document_id: doc.id, name: doc.name }));
+  // Auditing without a file that should be there would look like a real result.
+  if (!r) throw new UserError(`The stored text of ${doc.name} is missing. Remove that file and upload it again.`);
+  return r.data.map((c, i) => ({ ...c, id: doc.no * 10_000 + i, document_id: doc.id, name: doc.name }));
 }
 export const allText = async (s: State) => (await Promise.all(s.documents.map((d) => documentText(s.audit.id, d)))).flat();
 

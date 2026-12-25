@@ -1,7 +1,7 @@
 "use client";
 import { Check, Loader } from "lucide-react";
 import { outcomeOf, outcomes, stageInfo, verdictOrder, type AuditDetail, type Counts } from "@/lib/types";
-import { ErrorNote, Mark, ResultBar } from "./marks";
+import { Chip, ErrorNote, Mark, ResultBar } from "./marks";
 import { verdicts } from "@/lib/types";
 
 const time = (v: string) => new Date(v).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -11,6 +11,9 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
   const { run } = audit;
   const outcome = outcomes[outcomeOf(counts)];
   const total = findings.length;
+  // Only shown once a second run has something to compare with.
+  const rank = { NC_MAJOR: 0, NC_MINOR: 1, NE: 1, PENDING: 1, O: 2, C: 3, NA: 3 };
+  const changed = run.status === "done" ? findings.filter((f) => f.prior && f.prior !== "PENDING" && f.prior !== f.verdict).sort((a, b) => rank[a.verdict] - rank[b.verdict]) : [];
   const sections = [...new Set(findings.map((f) => f.section))];
 
   if (run.status === "idle" && counts.PENDING === total) return (
@@ -58,6 +61,21 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
         </section>
       ) : null}
 
+      {changed.length ? (
+        <section>
+          <h2 className="mb-3 font-semibold">Changed since the last run</h2>
+          <ul className="divide-y divide-line border-y border-line text-sm">
+            {changed.slice(0, 12).map((f) => (
+              <li key={f.id}><button onClick={() => go("requirements", `&open=${f.id}`)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 py-2 text-left hover:bg-wash">
+                <span className="w-16 shrink-0 text-soft">{f.ref}</span><span className="min-w-0 flex-1 basis-40">{f.title}</span>
+                <span className="flex items-center gap-2"><Chip verdict={f.prior!} /><span className="text-soft">to</span><Chip verdict={f.verdict} /></span>
+              </button></li>
+            ))}
+          </ul>
+          {changed.length > 12 ? <p className="mt-2 text-sm text-soft">And {changed.length - 12} more on the Requirements tab.</p> : null}
+        </section>
+      ) : null}
+
       <section>
         <h2 className="mb-3 font-semibold">By section</h2>
         <ul className="divide-y divide-line border-y border-line">
@@ -74,7 +92,7 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
       <section>
         <h2 className="mb-3 font-semibold">Activity</h2>
         <ul className="space-y-1.5 text-sm">{activity.slice(0, 25).map((a) => <li key={a.id} className="grid gap-x-4 sm:grid-cols-[130px_150px_1fr]"><time className="text-soft" dateTime={a.at}>{time(a.at)}</time><span className="font-medium">{a.actor}</span><span className="break-words">{a.text}</span></li>)}</ul>
-        {run.usage.calls ? <p className="mt-4 text-sm text-soft">This audit has used about ${run.usage.cost < 0.01 ? "0.01 or less" : run.usage.cost.toFixed(2)} of OpenAI credit.</p> : null}
+        {run.usage.calls ? <p className="mt-4 text-sm text-soft">The last run used about ${run.usage.cost < 0.01 ? "0.01 or less" : run.usage.cost.toFixed(2)} of OpenAI credit.</p> : null}
       </section>
     </div>
   );

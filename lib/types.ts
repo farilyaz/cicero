@@ -21,6 +21,8 @@ export type Finding = {
   agentVerdict: Verdict; updatedAt: string;
   /** Set once the second reviewer has looked, so a continued run does not look twice. */
   checked?: boolean;
+  /** The verdict before the latest run, to show what changed. */
+  prior?: Verdict;
   /** The question sheet this requirement came from, in custom audits. */
   documentId?: string;
 };
