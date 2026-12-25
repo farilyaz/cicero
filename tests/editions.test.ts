@@ -44,3 +44,13 @@ test("different documents with different numbers are left alone", () => {
   assert.deepEqual(told(file("Access Control Policy v2.docx", policy("Version 2.0")), file("Backup Policy v1.docx", `Backup Policy\nVersion 1.0\n${other}`)), {});
   assert.deepEqual(told(file("Q v1.xlsx", policy("Version 1.0"), "questionnaire"), file("Q v2.xlsx", policy("Version 2.0"), "questionnaire")), {});
 });
+test("registers are told apart by the file, not by their rows", async () => {
+  const { parseFile } = await import("../lib/parse-files.ts");
+  const csv = async (name: string, rows: string[]) => ({ id: name, name, kind: "evidence", edition: editionOf((await parseFile(name, Buffer.from(rows.join("\n")), "auto")).parts) });
+  const list = (head: string, word: string, date: string) => [head, ...Array.from({ length: 12 }, (_, i) => `${word} ${i},Leeds office,Approved on ${date},Ops team`)];
+  const staff = await csv("Staff v1.csv", list("Name,Site,Status,Team", "Person", "2026-01-04")), kit = await csv("Laptops v2.csv", list("Name,Site,Status,Team", "Laptop", "2026-02-04"));
+  assert.equal(staff.edition.title, ""); assert.equal(staff.edition.date, "");
+  assert.deepEqual(told(staff, kit), {});
+  const a = await csv("Asset register v1.csv", list("Name,Site,Status,Team", "Laptop", "2026-02-04")), b = await csv("Asset register v2.csv", [...list("Name,Site,Status,Team", "Laptop", "2026-02-04"), "Laptop 99,York office,Approved,Ops team"]);
+  assert.deepEqual(told(a, b), { "Asset register v1.csv": "older: Asset register v2.csv" });
+});

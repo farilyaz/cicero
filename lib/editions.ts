@@ -3,6 +3,7 @@
  * people must be told. Two monthly records also look alike, though neither replaces the other. That is why a likeness is
  * never enough: the files must say themselves, in their text or name, that they are different versions.
  */
+import { COUNTED } from "./tables.ts";
 
 export type Edition = { /** What the document calls itself. */ title: string; version: string; /** The latest date of approval or issue that it states. */ date: string; draft: boolean; /** A small sample of its wording. */ sample: number[] };
 export type Standing = { kind: "older" | "draft" | "unsure"; /** The version in force, or the likely twin when it is not clear. */ of: string };
@@ -43,10 +44,11 @@ const bare = (s: string) => s.replace(/[_]+/g, " ").replace(/(\d)\.(?=\d)/g, "$1
 const stem = (name: string) => bare(name.replace(/\.\w+$/, ""));
 const numberIn = (s: string) => /\b(?:version|ver|rev(?:ision)?|issue)(?: (?:no|number))?[\s.:|_-]*(\d{1,3}(?:\.\d+)*)\b|\bv[\s.]?(\d{1,3}(?:\.\d+)*)\b/i.exec(s.replace(/_/g, " "))?.slice(1).find(Boolean) ?? "";
 
-export function editionOf(parts: { locator: string; text: string }[]): Edition {
-  const body = parts.filter((p) => p.locator !== "tracked changes" && p.locator !== "header and footer"), edge = parts.find((p) => p.locator === "header and footer")?.text ?? "";
-  const start = (body[0]?.text ?? "").slice(0, 1200), top = `${start}\n${edge}`;
-  const title = start.split("\n").map((l) => l.replace(/^[#\s\d.•]+/, "").trim()).find((l) => /\p{L}{3}/u.test(l)) ?? "";
+export function editionOf(parts: { locator: string; text: string; head?: unknown; cells?: unknown }[]): Edition {
+  const body = parts.filter((p) => p.locator !== "tracked changes" && p.locator !== "header and footer" && !p.locator.endsWith(COUNTED)), edge = parts.find((p) => p.locator === "header and footer")?.text ?? "";
+  // The rows of a register have dates and numbers of their own, which say nothing about the file.
+  const start = (body.find((p) => !p.cells && !p.head)?.text ?? "").slice(0, 1200), top = `${start}\n${edge}`;
+  const title = start.split("\n").map((l) => l.replace(/^[#\s\d.•]+/, "").trim()).find((l) => /\p{L}{3}/u.test(l) && !l.includes(" | ")) ?? "";
   // The next review lies ahead, and says nothing about the age of this version.
   const stated = top.split(/\n|(?<=[.;|]) /).filter((l) => /approv|effective|issued|issue date|revis|updated|publish|version|\bdate\b|dated/i.test(l) && !/next|expir|due/i.test(l)).flatMap(datesIn).sort();
   return {
