@@ -401,16 +401,26 @@ async function challenge(ctx: Ctx, begin: (left: number) => () => void) {
   const doubtful = ctx.state.findings.filter((f) => f.source === "agent" && !f.checked);
   const corpus = corpusOf(ctx);
   const tick = begin(doubtful.length);
-  await pool(ctx, batches(doubtful, 4), async (group) => {
+  // Deal the requirements out like cards, so the reviewer sees each one beside different neighbours than the first auditor did.
+  const n = Math.ceil(doubtful.length / 4);
+  const groups = Array.from({ length: n }, (_, i) => doubtful.filter((_, k) => k % n === i));
+  await pool(ctx, groups, async (group) => {
     const chunks = gather(corpus, group.flatMap((f) => [`${f.title} ${f.gap}`, terms(`${f.comment} ${f.question}`).join(" ")]), 9);
     // Keep the first auditor's sources in view, or a quote it relied on could vanish.
     for (const id of new Set(group.flatMap((f) => f.evidence.map((e) => e.chunkId))))
       if (!chunks.some((c) => c.id === id)) { const c = corpus.chunks.find((x) => x.id === id); if (c) chunks.push(c); }
-    const results = await judge(ctx, group, chunks, corpus,
-      `Another auditor reached the findings below. Act as an independent second reviewer: search the sources again for anything they missed, in either direction. Keep the finding if it stands, or correct it. When both readings are defensible, keep the first verdict. Do not soften a finding without a quote that justifies it, and check that the severity fits. Overturn a pass only if you can name a part the requirement asks for that no source shows; for a requirement about the whole system, a few parts of it are not enough. Equally, turn an NE into a pass if every part it asks for is shown.\n${group.map((f) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  First verdict: ${f.verdict}. ${f.comment} Gap: ${f.gap}`).join("\n")}`);
+    // Told the first verdict, a reviewer nearly always agrees with it. So this one grades blind.
+    const second = await judge(ctx, group, chunks, corpus, `Assess each of these requirements and return one finding per id. Search every source for anything that bears on it, in either direction:\n${listed(group)}`);
+    const split = group.filter((f) => second.has(f.id) && second.get(f.id)!.verdict !== f.verdict);
+    const view = (r: Pick<Finding, "verdict" | "comment" | "gap" | "evidence">) => `${r.verdict}. ${r.comment}${r.gap ? ` Gap: ${r.gap}` : ""}${r.evidence.length ? ` Quotes: ${r.evidence.map((e) => `"${e.quote}"`).join(" ")}` : ""}`;
+    const final = split.length ? await judge(ctx, split, chunks, corpus,
+      `Two auditors graded these requirements separately and disagree. Settle each one and return one finding per id. Check both arguments against the sources and the rules, and choose the grade the rules require, not a compromise. A pass falls only if you can name a part the requirement asks for that no source shows. A failure stands only if a quote shows it and the requirement's own words name what failed.\n${split.map((f) => `id ${f.id} | ${f.ref} ${f.title}: ${f.question}\n  One auditor: ${view(f)}\n  The other: ${view(second.get(f.id)!)}`).join("\n")}`) : new Map<number, ReturnType<typeof settle>>();
     for (const f of group) {
-      const r = results.get(f.id);
-      if (r) { if (r.verdict !== f.verdict) store.note(ctx.state, "Second reviewer", `Changed ${f.ref} from ${verdicts[f.verdict].label} to ${verdicts[r.verdict].label}`); record(f, r); }
+      const r = final.get(f.id);
+      if (r) {
+        if (r.verdict !== f.verdict) store.note(ctx.state, "Second reviewer", `Changed ${f.ref} from ${verdicts[f.verdict].label} to ${verdicts[r.verdict].label}`);
+        record(f, r);
+      }
       f.checked = true;
       tick();
     }

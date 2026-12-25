@@ -124,7 +124,7 @@ export type StageKey = (typeof stageKeys)[number];
 export const stageInfo: Record<StageKey, { agent: string; doing: string }> = {
   read: { agent: "Document reader", doing: "Reads and classifies every file" },
   audit: { agent: "Control auditors", doing: "Test each requirement against the evidence" },
-  challenge: { agent: "Second reviewer", doing: "Tries to overturn every negative or unsupported finding" },
+  challenge: { agent: "Second reviewer", doing: "Grades everything again separately and settles any disagreement" },
   questionnaire: { agent: "Questionnaire agent", doing: "Answers uploaded question sheets" },
   conclude: { agent: "Lead auditor", doing: "Writes the conclusion" },
 };

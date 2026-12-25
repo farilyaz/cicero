@@ -232,6 +232,24 @@ test("checking the gaps never turns a proven failure into missing evidence", asy
   assert.equal((await at()).verdict, "NE", "checking everything starts afresh");
 });
 
+test("the second reviewer grades blind and a third look settles disagreements", async () => {
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  await add(id, "p.md", "Acme keeps records.");
+  const ne = ["NE", "Nothing covers this.", []], na = ["NA", "Acme has no such assets.", []];
+  const s = mock.state as unknown as { script?: Record<string, unknown[]>; bodies: { input: string; text?: { format: { name: string } } }[] };
+  s.script = { "A.5.9": [ne, na, na], "A.5.10": [ne, na, ne], "A.5.11": [na, na] };
+  const from = s.bodies.length;
+  await agents.startAudit(id); await agents.runSlice(id);
+  const f = (await state(id)).findings, by = (ref: string) => f.find((x) => x.ref === ref)!.verdict;
+  assert.deepEqual([by("A.5.9"), by("A.5.10"), by("A.5.11")], ["NA", "NE", "NA"]);
+  const asked = s.bodies.slice(from).filter((x) => x.text?.format.name === "judgement" && / \| A\.5\.9 /.test(x.input)).map((x) => x.input.slice(x.input.lastIndexOf("</source>")));
+  assert.equal(asked.length, 3);
+  assert.ok(!asked[1].includes("Nothing covers this."), "the second reviewer is not told the first grade");
+  assert.ok(asked[2].includes("Nothing covers this.") && asked[2].includes("no such assets"), "the third sees both arguments");
+  assert.ok(!asked[2].includes("A.5.11"), "agreed requirements are not graded again");
+  s.script = undefined;
+});
+
 test("missing stored text stops the audit instead of weakening it", async () => {
   const { id } = await store.createAudit({ framework: "gdpr", company: "Acme" });
   const d = await add(id, "p.md", "Acme keeps a record of processing activities.");

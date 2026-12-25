@@ -37,7 +37,7 @@ ISO/IEC 27001:2022 (118 requirements, including all 93 Annex A controls), SOC 2,
 | --- | --- | --- |
 | 1 | Document reader | Classifies each file and fills in company details (scans are transcribed on upload) |
 | 2 | Control auditors | Judge requirements in parallel against the documents |
-| 3 | Second reviewer | Re-examines every finding, passes included, and corrects it |
+| 3 | Second reviewer | Grades every requirement again without seeing the first grade. Where the two disagree, a third look at both arguments settles it |
 | 4 | Questionnaire agent | Answers uploaded question sheets and checks answers already given |
 | 5 | Lead auditor | Writes the conclusion |
 
