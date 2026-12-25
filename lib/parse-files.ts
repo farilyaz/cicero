@@ -7,6 +7,8 @@ import { readTables } from "./pdf-tables.ts";
 import { BLANK, COUNTED, findTables, tally, type Row } from "./tables.ts";
 import { joinMarks, showMarkup } from "./word.ts";
 import { readEmail } from "./email.ts";
+import { DAMAGED, Refused, checkSize, sound } from "./safe.ts";
+import { tidy } from "./web-page.ts";
 import { blocksOf, findQuestions, hiddenNote, questionsIn, type ParsedQuestion } from "./workbooks.ts";
 
 export type Part = {
@@ -46,17 +48,31 @@ export function decode(bytes: Buffer): string {
   try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("windows-1252").decode(bytes); }
 }
 
+const column = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+
 export async function loadWorkbook(bytes: Buffer, ext: string): Promise<ExcelJS.Workbook> {
   const wb = new ExcelJS.Workbook();
   if (ext === "csv" || ext === "tsv") {
     const ws = wb.addWorksheet("Sheet1");
-    for (const row of parseCsv(decode(bytes))) ws.addRow(row);
+    const rows = parseCsv(decode(bytes));
+    if (rows.some((r) => r.length > 16_000)) throw new Refused("This file has a row with more than 16,000 columns, so it can’t be read as a table.");
+    rows.forEach((row, i) => { if (row.some(Boolean)) ws.getRow(i + 1).values = row; });
   } else {
-    await wb.xlsx.load(bytes as unknown as ArrayBuffer);
+    const zip = await JSZip.loadAsync(bytes);
+    checkSize(zip);
+    // A merged area is unpacked cell by cell, so one that covers most of a sheet would never finish.
+    let trimmed = false;
+    for (const f of Object.keys(zip.files).filter((f) => /^xl\/worksheets\/[^/]+\.xml$/.test(f))) {
+      const xml = await zip.file(f)!.async("string");
+      const less = xml.replace(/<mergeCell ref="([A-Z]{1,3})(\d{1,7}):([A-Z]{1,3})(\d{1,7})"[^<>]*\/>/g, (all, a, b, c, d) => ((column(c) - column(a) + 1) * (d - b + 1) > 50_000 ? "" : all));
+      if (less !== xml) { trimmed = true; zip.file(f, less.replace(/<mergeCells[^<>]*><\/mergeCells>/, "")); }
+    }
+    await wb.xlsx.load((trimmed ? await zip.generateAsync({ type: "nodebuffer" }) : bytes) as unknown as ArrayBuffer);
   }
   return wb;
 }
 
+const EMPTY: string[] = [];
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false;
@@ -72,6 +88,7 @@ export function parseCsv(text: string): string[][] {
       else cell += c;
     } else if (c === '"') quoted = true;
     else if (c === sep) { row.push(cell); cell = ""; }
+    else if (c === "\n" && !row.length && !cell.trim()) { rows.push(EMPTY); cell = ""; }
     else if (c === "\n") { row.push(cell.replace(/\r$/, "")); rows.push(row); row = []; cell = ""; }
     else cell += c;
   }
@@ -117,18 +134,6 @@ const webText = (bytes: Buffer) => {
   if (set && !/^utf-?(8|16)/i.test(set) && bytes[0] < 0xf0) try { return new TextDecoder(set).decode(bytes); } catch { /* an unknown name */ }
   return decode(bytes);
 };
-/** Brings a web page into the plain form that Word files are turned into, so the same code can read both. */
-function tidy(page: string): string {
-  let html = page.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|head|noscript|template|svg)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<!doctype[^>]*>/gi, "")
-    .replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_, t: string) => `<p>${t.replace(/\r?\n/g, "<br>")}</p>`).replace(/\s+/g, " ")
-    .replace(/<(\/?)([a-z][\w-]*)/gi, (_, end: string, tag: string) => `<${end}${tag.toLowerCase()}`).replace(/<\/(div|section|article|header|footer|main|nav|dt|dd|blockquote|caption|option|label|button|title)>/g, "</p>");
-  const many = (re: RegExp) => (html.match(re) ?? []).length;
-  // Closing a cell or a row is optional in a web page.
-  if (many(/<t[dhr]\b/g) > many(/<\/t[dhr]>/g) && !/<table\b(?:(?!<\/table)[\s\S])*<table\b/.test(html))
-    html = html.replace(/<\/t[dhr]>/g, "").replace(/<table\b[\s\S]*?(?:<\/table>|$)/g, (t) => t.replace(/<\/?(thead|tbody|tfoot)\b[^>]*>/g, "").split(/(?=<tr\b)/).map((r) => (r.startsWith("<tr") ? `${r.replace(/<\/table>/g, "").split(/(?=<t[dh]\b)/).map((c, i) => (i ? `${c}${c.startsWith("<th") ? "</th>" : "</td>"}` : c)).join("")}</tr>${/<\/table>/.test(r) ? "</table>" : ""}` : r)).join(""));
-  return html;
-}
-
 /** Paragraph text from Word ("w") or PowerPoint ("a") XML. */
 const xmlText = (xml: string, ns: "w" | "a") => xml.split(`</${ns}:p>`).map((p) =>
   unescape([...p.matchAll(new RegExp(`<${ns}:t(?: [^>]*)?>([^<]*)</${ns}:t>|<${ns}:(?:tab|br)(?: [^>]*)?/>`, "g"))].map((m) => m[1] ?? " ").join(""))).filter((l) => l.trim()).join("\n");
@@ -194,7 +199,7 @@ function slideTables(xml: string, page: number): { xml: string; blocks: Block[] 
       const span = (k: string) => new RegExp(`\\b${k}="(\\d+)"`).exec(attrs)?.[1] ?? "1";
       return `<td colspan="${span("gridSpan")}" rowspan="${span("rowSpan")}">${body.replace(/<\/a:p>|<a:br\b[^>]*>/g, " ").replace(/<[^>]+>/g, "")}</td>`;
     }).join("")}</tr>`).join("");
-    const rows = gridOf(html).map((r) => r.cells), wide = Math.max(0, ...rows.map((r) => r.length));
+    const rows = gridOf(html).map((r) => r.cells), wide = rows.reduce((n, r) => Math.max(n, r.length), 0);
     blocks.push({ page, rows });
     const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     return rows.map((r) => `<a:p><a:r><a:t>${esc((wide < 3 || r.filter(Boolean).length < 2 ? r.filter(Boolean) : r.map((c) => c || BLANK)).join(" | "))}</a:t></a:r></a:p>`).join("");
@@ -210,10 +215,11 @@ const answered = (questions: ParsedQuestion[]) => questions.filter((q) => q.give
 /** Turns a library's complaint into something a person can act on. */
 export async function parseFile(...args: Parameters<typeof read>): ReturnType<typeof read> {
   try { return await read(...args); } catch (e) {
+    if (e instanceof Refused) throw e;
     const m = e instanceof Error ? e.message : String(e), bytes = args[1];
-    if (/password|encrypt/i.test(m) || (/^(docx|xls[xm]|pptx)$/.test(extOf(args[0])) && bytes.subarray(0, 4).toString("hex") === "d0cf11e0")) throw new Error("This file is password-protected. Remove the password and upload it again.");
-    if (/central directory|end of data|corrupt|invalid pdf|not a zip|can't find|could not find/i.test(m)) throw new Error("This file is damaged or isn’t really the type its name says.");
-    throw e;
+    if (/password|encrypt/i.test(m) || (/^(docx|xls[xm]|pptx)$/.test(extOf(args[0])) && bytes.subarray(0, 4).toString("hex") === "d0cf11e0")) throw new Refused("This file is password-protected. Remove the password and upload it again.");
+    console.error("[cicero] could not read a file:", m.slice(0, 300));
+    throw new Refused(DAMAGED);
   }
 }
 
@@ -225,28 +231,32 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     const wb = await loadWorkbook(bytes, ext);
     const questions = kind === "evidence" ? [] : findQuestions(wb);
     if (questions.length && (kind === "questionnaire" || isAsking(questions))) return { note: hiddenNote(wb, false), parts: answered(questions), pages: wb.worksheets.length, scanned: [], questions, kind: "questionnaire" };
-    if (kind === "questionnaire") throw new Error("No question column found. Give the column a heading such as “Question” or “Requirement”.");
+    if (kind === "questionnaire") throw new Refused("No question column found. Give the column a heading such as “Question” or “Requirement”.");
     return { ...none, note: hiddenNote(wb, true), parts: sheetParts(wb), pages: wb.worksheets.length };
   }
-  if (kind === "questionnaire" && ext !== "docx") throw new Error("Question sheets must be Excel, CSV or Word (.docx) files.");
+  if (kind === "questionnaire" && ext !== "docx") throw new Refused("Question sheets must be Excel, CSV or Word (.docx) files.");
 
   if (ext === "pdf") {
     const pdf = await getDocumentProxy(new Uint8Array(bytes));
     const { items, totalPages } = await extractTextItems(pdf);
     const plain = items.map((page) => page.map((i) => i.str + (i.hasEOL ? "\n" : "")).join(""));
-    const { text, tables, unsure } = readTables(items.map((page) => page.map((i) => ({ str: i.str, x: i.x, y: i.y, w: i.width, h: i.height || i.fontSize, eol: i.hasEOL }))), plain);
+    // Positions can be nonsense in a damaged file. Its words are still worth having.
+    const laid = () => { try { return readTables(items.map((page) => page.map((i) => ({ str: i.str, x: i.x, y: i.y, w: i.width, h: i.height || i.fontSize, eol: i.hasEOL }))), plain); } catch (e) { console.error("[cicero] could not lay out a PDF:", (e as Error).message); return { text: plain, tables: [], unsure: [] }; } };
+    const { text, tables, unsure } = laid();
     // Judged page by page: one signed scan in a typed document must not vanish.
     const scanned = text.flatMap((t, i) => (t.replace(/\s/g, "").length < 40 ? [i + 1] : []));
     return { ...none, parts: text.flatMap((t, i) => (scanned.includes(i + 1) ? [] : split(t, `page ${i + 1}`))).concat(tables.flatMap(({ table, from, to }) =>
       split(tally(table), `table on page ${from}${to > from ? `–${to}` : ""}, ${COUNTED}`).map((p, i): Part => (i ? p : { ...p, head: table.head, cells: table.rows.map((r) => [r.n, r.cells]) })))), pages: totalPages, scanned, unsure };
   }
   if (ext === "docx") {
-    const zip = await JSZip.loadAsync(bytes), { changed } = await showMarkup(zip);
+    const zip = await JSZip.loadAsync(bytes);
+    checkSize(zip);
+    const { changed } = await showMarkup(zip);
     const { value } = await mammoth.convertToHtml({ buffer: await zip.generateAsync({ type: "nodebuffer" }) }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
     // Versions and approvals often sit only in the header or footer.
-    const edges = await Promise.all(Object.keys(zip.files).filter((f) => /^word\/(header|footer)\d*\.xml$/.test(f)).sort().map(async (f) => xmlText(await zip.file(f)!.async("string"), "w")));
+    const edges = await Promise.all(Object.keys(zip.files).filter((f) => /^word\/(header|footer)\d*\.xml$/.test(f)).sort().map(async (f) => xmlText(sound(await zip.file(f)!.async("string")), "w")));
     const { html, parts: counted, questions } = wordTables(value, kind), parts = split(htmlText(html), "");
-    if (kind === "questionnaire" && !questions.length) throw new Error("No table of questions found. Put the questions in a table with a heading such as “Question” or “Requirement”.");
+    if (kind === "questionnaire" && !questions.length) throw new Refused("No table of questions found. Put the questions in a table with a heading such as “Question” or “Requirement”.");
     return {
       ...none, pages: 1, questions, kind: questions.length ? "questionnaire" : "evidence",
       parts: [...split(changed, "tracked changes"), ...split([...new Set(edges.filter((e) => /\p{L}{3}/u.test(e)))].join("\n"), "header and footer"), ...parts.map((p, i) => ({ ...p, locator: `part ${i + 1} of ${parts.length}` })), ...counted, ...answered(questions)],
@@ -254,15 +264,16 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
   }
   if (ext === "pptx") {
     const zip = await JSZip.loadAsync(bytes);
+    checkSize(zip);
     const slides = Object.keys(zip.files).map((f) => /^ppt\/slides\/slide(\d+)\.xml$/.exec(f)).filter((m) => m != null).sort((a, b) => +a[1] - +b[1]);
     const parts: Part[] = [], blocks: Block[] = [];
     for (const m of slides) {
-      const slide = slideTables(await zip.file(m[0])!.async("string"), +m[1]);
+      const slide = slideTables(sound(await zip.file(m[0])!.async("string")), +m[1]);
       blocks.push(...slide.blocks);
       parts.push(...split(xmlText(slide.xml, "a"), `slide ${m[1]}`));
       const rels = await zip.file(`ppt/slides/_rels/slide${m[1]}.xml.rels`)?.async("string");
       const notes = /notesSlides\/(notesSlide\d+\.xml)/.exec(rels ?? "")?.[1];
-      const said = notes ? xmlText((await zip.file(`ppt/notesSlides/${notes}`)?.async("string")) ?? "", "a").replace(/^\d+$/gm, "") : "";
+      const said = notes ? xmlText(sound((await zip.file(`ppt/notesSlides/${notes}`)?.async("string")) ?? ""), "a").replace(/^\d+$/gm, "") : "";
       parts.push(...split(said, `slide ${m[1]}, speaker notes`));
     }
     const { tables, unsure } = joinTables(blocks);
@@ -283,7 +294,7 @@ async function read(name: string, bytes: Buffer, kind: Kind): Promise<Parsed & {
     return { ...none, pages: 1, parts: split(`${head}\n\n${body}`, "email"), note: n ? `This email came with ${n === 1 ? "a file" : `${n} files`} that Cicero has not read: ${m.attachments.slice(0, 5).join(", ")}${n > 5 ? " and others" : ""}. If ${n === 1 ? "it matters" : "they matter"}, save and upload ${n === 1 ? "it" : "them"} too.` : "" };
   }
   if (imageTypes[ext]) return { ...none, parts: [], pages: 1, scanned: [1] };
-  if (ext === "msg") throw new Error("Outlook .msg files can’t be read. Save the email as .eml or PDF and upload it again.");
-  if (ext === "doc" || ext === "xls" || ext === "ppt") throw new Error(`Old .${ext} files can’t be read. Save it as .${ext}x and upload again.`);
-  throw new Error(`.${ext} files aren’t supported.`);
+  if (ext === "msg") throw new Refused("Outlook .msg files can’t be read. Save the email as .eml or PDF and upload it again.");
+  if (ext === "doc" || ext === "xls" || ext === "ppt") throw new Refused(`Old .${ext} files can’t be read. Save it as .${ext}x and upload again.`);
+  throw new Refused(`.${ext} files aren’t supported.`);
 }

@@ -1,4 +1,5 @@
 /** Reads a saved email (.eml): who wrote to whom and when, and what it says. */
+import { DAMAGED, Refused } from "./safe.ts";
 
 export type Email = { from: string; to: string; cc: string; date: string; subject: string; text: string; html: string; attachments: string[] };
 type Part = { type: string; params: Record<string, string>; headers: Map<string, string>; body: string };
@@ -9,7 +10,16 @@ const say = (bytes: Buffer, charset?: string) => {
   if (!charset || /^(utf-?8|us-ascii)$/i.test(charset)) { try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return new TextDecoder("windows-1252").decode(bytes); } }
   return decoder(charset).decode(bytes);
 };
-const unquote = (s: string) => Buffer.from(s.replace(/[ \t]+$/gm, "").replace(/=\r?\n/g, "").replace(/=([\da-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))), "latin1");
+/** Spaces at the end of a line are not part of the message. */
+const trimLines = (s: string) => s.split("\n").map((l) => { let end = l.endsWith("\r") ? l.length - 1 : l.length; while (end && (l[end - 1] === " " || l[end - 1] === "\t")) end--; return l.slice(0, end); }).join("\n");
+/** The settings behind a heading's value. A name in quotes can hold a semicolon itself. */
+function settings(s: string): string[] {
+  const out: string[] = [];
+  let from = 0, quoted = false;
+  for (let i = 0; i < s.length && out.length < 50; i++) if (s[i] === '"') quoted = !quoted; else if (s[i] === ";" && !quoted) { out.push(s.slice(from, i)); from = i + 1; }
+  return [...out, s.slice(from)];
+}
+const unquote = (s: string) => Buffer.from(trimLines(s).replace(/=\r?\n/g, "").replace(/=([\da-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))), "latin1");
 
 /** Words such as =?utf-8?Q?R=C3=A9sum=C3=A9?= in a heading. */
 const words = (s: string) => {
@@ -26,8 +36,8 @@ const words = (s: string) => {
 function partOf(raw: string): Part {
   const gap = /\r?\n\r?\n/.exec(raw), top = gap ? raw.slice(0, gap.index) : raw, headers = new Map<string, string>();
   for (const line of top.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) { const m = /^([\w-]+):\s*(.*)$/.exec(line); if (m && !headers.has(m[1].toLowerCase())) headers.set(m[1].toLowerCase(), m[2]); }
-  const [type, ...rest] = (headers.get("content-type") ?? "text/plain").split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/), params: Record<string, string> = {};
-  for (const p of [...rest, ...(headers.get("content-disposition") ?? "").split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/).slice(1)]) {
+  const [type, ...rest] = settings((headers.get("content-type") ?? "text/plain").slice(0, 5000)), params: Record<string, string> = {};
+  for (const p of [...rest, ...settings((headers.get("content-disposition") ?? "").slice(0, 5000)).slice(1)]) {
     const m = /^\s*([\w-]+)(\*(?:\d+\*?)?)?\s*=\s*"?([\s\S]*?)"?\s*$/.exec(p);
     if (!m) continue;
     // Long names are cut into numbered pieces, and may name their character set first.
@@ -46,7 +56,7 @@ const bodyOf = (p: Part) => {
 export function readEmail(bytes: Buffer): Email {
   // One character for each byte, so nothing is lost before each part's own character set is known.
   const root = partOf(bytes.toString("latin1").replace(/^\s*From [^\n]*\n/, "").replace(/^\s+/, "")), h = (k: string) => words(root.headers.get(k) ?? "");
-  if (!root.headers.has("from") && !root.headers.has("subject")) throw new Error("This file is damaged or isn’t really the type its name says.");
+  if (!root.headers.has("from") && !root.headers.has("subject")) throw new Refused(DAMAGED);
   const out: Email = { from: h("from"), to: h("to"), cc: h("cc"), date: h("date"), subject: h("subject"), text: "", html: "", attachments: [] };
   const at = new Date(out.date);
   if (out.date && !Number.isNaN(+at)) {

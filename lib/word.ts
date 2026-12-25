@@ -1,4 +1,5 @@
 import type JSZip from "jszip";
+import { sound } from "./safe.ts";
 
 /**
  * Writes into the text of a Word file what a reader sees around it: clause numbers, edits that nobody has accepted, comments
@@ -62,7 +63,7 @@ function numbering(numbers: string, styles: string): (pPr: string) => string {
 
 /** Changes the file in place, and says whether it holds edits that nobody has accepted. */
 export async function showMarkup(zip: JSZip): Promise<{ changed: string }> {
-  const file = async (name: string) => (await zip.file(`word/${name}.xml`)?.async("string")) ?? "";
+  const file = async (name: string) => sound((await zip.file(`word/${name}.xml`)?.async("string")) ?? "");
   let xml = await file("document");
   const styles = await file("styles");
 

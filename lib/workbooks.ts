@@ -1,4 +1,5 @@
 import type ExcelJS from "exceljs";
+import { Refused } from "./safe.ts";
 import type { Row } from "./tables.ts";
 
 export type ParsedQuestion = { sheet: string; row: number; ref: string; question: string; given: string };
@@ -44,8 +45,13 @@ const filled = (r: Row) => r.cells.filter(Boolean).length;
 /** The filled rows of a sheet. A heading in two rows, with a group name over several columns, becomes one row. */
 function rowsOf(ws: ExcelJS.Worksheet): Row[] {
   const rows: Row[] = [];
+  // One value far to the right makes every row that wide.
+  if (ws.columnCount > 2000 && ws.actualColumnCount) {
+    let last = 0; ws.eachRow((row) => row.eachCell((c) => { if (cellText(c)) last = Math.max(last, Number(c.col)); }));
+    if (last > 2000) throw new Refused(`The sheet “${ws.name}” has something in column ${letter(last - 1)}, far to the right of a normal table. Delete it and upload the file again.`);
+  }
   ws.eachRow((row, n) => {
-    const cells = Array.from({ length: row.cellCount }, (_, i) => {
+    const cells = Array.from({ length: Math.min(row.cellCount, 2000) }, (_, i) => {
       const cell = row.getCell(i + 1);
       if (!cell.isMerged || cell.master.address === cell.address) return cellText(cell);
       // A cell merged downwards holds for each row it covers. One merged sideways is a single value.
@@ -54,7 +60,7 @@ function rowsOf(ws: ExcelJS.Worksheet): Row[] {
     if (cells.some(Boolean)) rows.push({ n, cells });
   });
   // Formatting alone can stretch a row to thousands of empty columns.
-  const width = Math.max(0, ...rows.map((r) => r.cells.findLastIndex(Boolean) + 1));
+  const width = rows.reduce((n, r) => Math.max(n, r.cells.findLastIndex(Boolean) + 1), 0);
   for (const r of rows) r.cells.length = Math.min(r.cells.length, width);
   for (let i = 0; ws.hasMerges && i < Math.min(20, rows.length - 1); i++) {
     const top = rows[i], next = rows[i + 1], wide = Math.max(top.cells.length, next.cells.length);
@@ -100,7 +106,7 @@ const letter = (c: number): string => (c >= 26 ? letter(Math.floor(c / 26) - 1) 
 
 /** Two tables side by side, with an empty column between, when one of them ends before the other. */
 function sides(rows: Row[]): { from: number; to: number; rows: Row[] }[] {
-  const wide = Math.max(...rows.map((r) => r.cells.length)), whole = [{ from: 0, to: wide, rows }], records = rows.filter((r) => filled(r) >= 2);
+  const wide = rows.reduce((n, r) => Math.max(n, r.cells.length), 0), whole = [{ from: 0, to: wide, rows }], records = rows.filter((r) => filled(r) >= 2);
   for (let c = 2; c < wide - 2; c++) {
     if (rows.some((r) => r.cells[c])) continue;
     const has = (r: Row, a: number, b: number) => r.cells.slice(a, b).filter(Boolean).length;
@@ -123,7 +129,7 @@ const comment = (cell: ExcelJS.Cell) => {
 
 /** Filled rows and columns that are hidden from view. They still count, but people should know. */
 function hiddenIn(ws: ExcelJS.Worksheet, rows: Row[]): { rows: Set<number>; columns: number[] } {
-  const wide = Math.max(0, ...rows.map((r) => r.cells.length));
+  const wide = rows.reduce((n, r) => Math.max(n, r.cells.length), 0);
   return {
     rows: new Set(rows.filter((r) => ws.getRow(r.n).hidden).map((r) => r.n)),
     columns: Array.from({ length: wide }, (_, c) => c).filter((c) => ws.getColumn(c + 1).hidden && rows.some((r) => r.cells[c])),
