@@ -35,11 +35,12 @@ Published at norvik.example/privacy and linked from every form. Version 6, 12 No
 - Your rights: access, correction, erasure, restriction, portability, objection, and withdrawing consent. You can complain to the Danish Data Protection Agency (Datatilsynet).
 - Whether you must give data: your name, contact details and payment are a contractual requirement. Without them we cannot make a booking.
 - Automated decisions: we make no decisions about you by automated means alone, and we do no profiling.
+- Employees: a separate staff privacy notice, version 3 of 12 November 2026, covers payroll and HR data with all the same points. Every employee received it on 13 November 2026, and new staff get it with their contract.
 - Data we get from others: if someone books for you, we receive your name and email from that person. We send you this notice, including the source and the categories of data, within one month and no later than our first message to you.`,
 
   "Data Subject Rights Procedure.md": `# Data Subject Rights Procedure
 Version 3.1, approved by Ingrid Holm, DPO, 20 January 2026. Requests can be made by email, phone or the form in the customer account. The DPO logs every request, checks identity, and answers in plain language within one month. If more time is needed, the person is told within the first month.
-- Access: the DPO exports all data held on the person from the booking, support and newsletter systems and sends a copy with the Article 15 information.
+- Access: the DPO exports all data held on the person from the booking, support, newsletter, and payroll and HR systems and sends a copy with the Article 15 information.
 - Correction: customers can edit their details in their account, and support corrects anything else within 5 working days.
 - Erasure: the DPO checks the grounds in Article 17 and any legal duty to keep the data, then runs the deletion job in every system.
 - Restriction: the booking and support systems have a "restricted" flag that blocks all use except storage.
