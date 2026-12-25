@@ -3,7 +3,7 @@
  * What stands under a question may be its answer or the next heading. A heading taken for an answer puts words in the
  * company's mouth, so in doubt a line is left out.
  */
-export type Listed = { ref: string; question: string; given: string };
+export type Listed = { ref: string; question: string; given: string; /** A short line right below an unanswered question, taken for a heading. */ passed?: string };
 type Block = { ref: string; letter: boolean; lines: string[]; tail: string[] };
 
 const NUMBER = /^(?:(Q(?:uestion)?[ .#-]*\d+(?:\.\d+)*[a-z]?|[A-Z]{1,5}[-.]\d+(?:[-.]\d+)*|\d{1,3}(?:\.\d{1,3})*[a-z]?)(?:[.):]+\s*|\s+)|(?=\())(?=\S)/i;
@@ -102,6 +102,7 @@ export function listedQuestions(pages: string[], wrapped: boolean): Listed[] {
   const out: Listed[] = [];
   let parent: { ref: string; question: string } | null = null;
   for (const b of found) {
+    const under = b.tail.find((l) => !/^(?:if|please)\b/i.test(l)) ?? "";
     // "If yes, give the date" is printed on the form. A short heading with a sentence below it opens the next section.
     while (b.tail.length && /^(?:if|please)\b/i.test(b.tail[0])) b.tail.shift();
     if (!b.beside && b.tail.length > 1 && b.tail[0].length < 45 && heading(b.tail[0]) && !heading(b.tail[1]) && !LABEL.test(b.tail[1]) && !BULLET.test(b.tail[1])) b.tail.length = 0;
@@ -112,9 +113,10 @@ export function listedQuestions(pages: string[], wrapped: boolean): Listed[] {
     const next = b.tail.findIndex((l, i) => i > 0 && heading(l) && /[.!?]$/.test(b.tail[i - 1]) && !LABEL.test(l)), stop = next < 0 ? last + 1 : Math.min(next, last + 1);
     const marked = answers || written || b.tail.some((l) => LABEL.test(l) || VERDICT.test(filled(l)) || new RegExp(TICKED, "i").test(l));
     const given = marked ? b.tail.slice(0, stop).map((l) => filled(l.replace(BULLET, ""))).filter(Boolean).join(" ") : "";
-    if (b.letter && parent && b.ref && (/^\p{Ll}/u.test(b.question) || b.question.split(" ").length < 5)) { out.push({ ref: `${parent.ref}${parent.ref ? b.ref : ""}`, question: `${parent.question.replace(/:$/, "")} ${b.question}`, given }); continue; }
+    const passed = !given && under && heading(under) && filled(under) ? { passed: under } : {};
+    if (b.letter && parent && b.ref && (/^\p{Ll}/u.test(b.question) || b.question.split(" ").length < 5)) { out.push({ ref: `${parent.ref}${parent.ref ? b.ref : ""}`, question: `${parent.question.replace(/:$/, "")} ${b.question}`, given, ...passed }); continue; }
     if (!b.letter) parent = { ref: b.ref, question: b.question };
-    out.push({ ref: b.letter && parent && b.ref ? `${parent.ref}${b.ref}` : b.ref, question: b.question, given });
+    out.push({ ref: b.letter && parent && b.ref ? `${parent.ref}${b.ref}` : b.ref, question: b.question, given, ...passed });
   }
   // "Do you encrypt data:" only opens the questions a, b and c below it.
   return out.filter((q, i) => !(q.question.endsWith(":") && !q.given && out[i + 1]?.question.startsWith(q.question.slice(0, -1)))).filter((q) => q.question.length >= 8);

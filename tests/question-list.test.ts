@@ -40,3 +40,8 @@ test("long and odd text is read quickly", () => {
   for (const t of ["?".repeat(200_000), "☐ ".repeat(100_000), "1. ".repeat(100_000), "a) x?\n".repeat(30_000), `${"Is it so ".repeat(20_000)}?`, "Answer:\n".repeat(50_000), `1. Is it?\n${"Word\n".repeat(50_000)}`]) for (const w of [true, false]) listedQuestions([t], w);
   assert.ok(Date.now() - started < 10_000, `${Date.now() - started} ms`);
 });
+test("a short line that may be an answer is shown to the person, not dropped in silence", async () => {
+  const note = async (t: string) => (await parseFile("q.txt", Buffer.from(t), "questionnaire")).note;
+  assert.equal(await note("1. Is MFA used?\nYes\n2. Which tool do you use?\nOkta\n3. Are logs kept?\nYes, for a year.\n4. Are they reviewed?\nNo"), "This line was taken for a heading, not for the company’s answer: “Okta”. If that is wrong, write “Answer:” in front and upload the file again.");
+  assert.equal(await note("1. Is MFA used?\nBackups\n2. Are backups tested?\nSuppliers\n3. Are suppliers checked?"), "", "an empty form only has headings");
+});
