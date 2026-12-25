@@ -4,7 +4,11 @@ import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
 import { BLANK, COUNTED, findTable, tally, type Row } from "./tables.ts";
 
-export type Part = { locator: string; text: string };
+export type Part = {
+  locator: string; text: string;
+  /** Column names, on the part that opens a table. */ head?: string[];
+  /** Row numbers and cells, on the parts that hold its records. */ cells?: [number, string[]][];
+};
 export type ParsedQuestion = { sheet: string; row: number; ref: string; question: string; given: string };
 export type Parsed = { parts: Part[]; pages: number; /** Pages with no text layer, which must be read as images. */
   scanned: number[]; questions: ParsedQuestion[] };
@@ -137,20 +141,21 @@ function sheetParts(wb: ExcelJS.Workbook): Part[] {
       if (cells.some(Boolean)) rows.push({ n, cells });
     });
     const table = findTable(rows), records = new Set(table?.rows);
-    if (table) out.push(...split(tally(table), `${ws.name}, ${COUNTED}`));
+    if (table) out.push(...split(tally(table), `${ws.name}, ${COUNTED}`).map((p, i) => (i ? p : { ...p, head: table.head })));
     const heading = table ? `Columns: ${table.head.filter(Boolean).join(" | ")}` : "";
     const repeat = heading && heading.length <= 600 ? heading : "";
 
-    let lines: string[] = [], size = 0, first = 0, last = 0;
+    let lines: string[] = [], cells: [number, string[]][] = [], size = 0, first = 0, last = 0;
     const flush = () => {
-      if (lines.length) out.push(...split([...(repeat && records.size && first > table!.rows[0].n ? [repeat] : []), ...lines].join("\n"), `${ws.name}, rows ${first}–${last}`));
-      lines = []; size = 0;
+      if (lines.length) out.push(...split([...(repeat && records.size && first > table!.rows[0].n ? [repeat] : []), ...lines].join("\n"), `${ws.name}, rows ${first}–${last}`).map((p, i) => (i || !cells.length ? p : { ...p, cells })));
+      lines = []; cells = []; size = 0;
     };
     for (const r of rows) {
       // An empty cell is said out loud. Left out, a missing owner would look like a shorter row.
       const line = (records.has(r) ? r.cells.map((c, i) => c || (table!.head[i] ? BLANK : "")).concat(table!.head.slice(r.cells.length).map((h) => (h ? BLANK : ""))) : r.cells).filter(Boolean).join(" | ");
       if (size + line.length + repeat.length > MAX - 20) flush();
       if (!lines.length) first = r.n;
+      if (records.has(r)) cells.push([r.n, r.cells]);
       last = r.n; lines.push(line); size += line.length + 1;
     }
     flush();

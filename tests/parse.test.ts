@@ -102,6 +102,12 @@ test("dates are read only when their order is certain", async () => {
   assert.match(await dates(["3 March 2026", "14 Sep 2026", "1 June 2025", "2 May 2026"]), /dates from 2025-06-01 to 2026-09-14/);
 });
 
+test("a blank in a two-column table is seen", async () => {
+  const t = textIn(await csv(["Name,Left", "Ann Smith,2026-03-01", "Bo Li,", "Cy Ek,2026-04-30"]));
+  assert.match(t, /Bo Li \| \(blank\)/);
+  assert.match(t, /Left: blank in 1 \(row 3\)/);
+});
+
 test("a page of notes in Excel is not treated as a table", async () => {
   assert.doesNotMatch(textIn(await csv(["Notes from the meeting", "We agreed to review access", "Next meeting in May"])), /blank|counted/);
 });

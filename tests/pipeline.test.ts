@@ -304,6 +304,36 @@ test("a long file is read from both ends, and the reader is told so", async () =
   assert.doesNotMatch(short.instructions, /long document/);
 });
 
+test("tables are compared once, auditors see the result, and it survives a copy", async () => {
+  const { copyAudit, restoreAudit } = await import("../lib/copy.ts");
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Acme" });
+  const staff = await add(id, "staff.csv", "Name,Left\nAnn Smith,2026-03-01\nBo Li,\nCy Ek,2026-04-30");
+  const accounts = await add(id, "accounts.csv", "User,Status\nAnn Smith,Active\nBo Li,Active\nCy Ek,Disabled");
+  const s = mock.state as unknown as { plan?: unknown; script?: Record<string, unknown[]>; bodies: { input: string; text?: { format: { name: string } } }[] }, from = s.bodies.length;
+  s.plan = { checks: [{ purpose: "Leavers with access", a: 1, b: 2, match: [{ a: "Name", b: "User" }], find: "rows_with_match", where: [{ side: "a", column: "Left", is: "filled", values: [], column2: null }, { side: "b", column: "Status", is: "one_of", values: ["Active"], column2: null }] }] };
+  const source = staff.no * 10_000 + store.COMPARISONS, line = "Result: 1 row has a matching row";
+  const nc = ["NC_MINOR", "Ann Smith left but is still active.", [{ source, quote: line }], "One leaver still has access."];
+  s.script = { "A.5.18": [nc, nc] };
+  await agents.startAudit(id); await agents.runSlice(id);
+  const calls = s.bodies.slice(from);
+  assert.equal(calls.filter((b) => b.text?.format.name === "comparisons").length, 1);
+  assert.ok(calls.filter((b) => b.text?.format.name === "judgement").every((b) => b.input.includes(line)), "every auditor sees it");
+  const done = await state(id), f = done.findings.find((x) => x.ref === "A.5.18")!;
+  assert.deepEqual([f.verdict, f.evidence[0].chunkId, f.evidence[0].locator], ["NC_MINOR", source, "Sheet1, compared with accounts.csv, compared by software"]);
+
+  const back = await restoreAudit((await copyAudit(id)).bytes);
+  assert.deepEqual((await state(back.id)).comparisons, done.comparisons);
+  assert.ok((await store.allText(await state(back.id))).some((c) => c.cells), "a restored audit can compare again");
+
+  // A quoted comparison keeps its number through a second look; one about a removed file goes with it.
+  s.script = undefined;
+  await agents.startAudit(id, "You", true); await agents.runSlice(id);
+  assert.equal(new Set((await state(id)).comparisons!.map((c) => c.id)).size, 2);
+  await store.removeDocument(id, accounts.id);
+  assert.deepEqual((await state(id)).comparisons, []);
+  s.plan = undefined;
+});
+
 test("every standard says what to gather", async () => {
   const { frameworks } = await import("../lib/frameworks/index.ts"), { toGather } = await import("../lib/frameworks/gather.ts");
   for (const f of frameworks) {

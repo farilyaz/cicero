@@ -60,15 +60,20 @@ const Copy = z.object({
     activity: z.array(z.object({ id: num, at, actor: text(200), text: text(2000) })).max(60),
     logos: z.object({ body: logo, company: logo }),
     seq: num,
+    comparisons: z.array(z.object({ id: num, documentId: docId, documents: z.array(docId).max(4), locator: text(700), text: text() })).max(500).optional(),
+    compared: z.boolean().optional(),
   }),
-  texts: z.record(docId, z.array(z.object({ locator: text(300), text: z.string().max(200_000) })).max(9_999)),
+  texts: z.record(docId, z.array(z.object({
+    locator: text(300), text: z.string().max(200_000),
+    head: z.array(text(2000)).max(20_000).optional(), cells: z.array(z.tuple([num, z.array(text(100_000)).max(20_000)])).max(5000).optional(),
+  })).max(9_999)),
 });
 
 /** Everything needed to bring an audit back, in one compressed file. */
 export async function copyAudit(id: string) {
   const { data: state } = await load(id);
   const texts = Object.fromEntries(await Promise.all(state.documents.filter((d) => d.chars).map(async (d) =>
-    [d.id, (await documentText(id, d)).map(({ locator, text }) => ({ locator, text }))] as const)));
+    [d.id, (await documentText(id, d)).map(({ locator, text, head, cells }) => ({ locator, text, head, cells }))] as const)));
   const bytes = await promisify(gzip)(JSON.stringify({ cicero: 1, state, texts }));
   if (bytes.length > LIMIT) throw new UserError("This audit is too large to copy in one file. Download the PDF and the Excel sheet instead.");
   return { bytes, company: state.audit.company };

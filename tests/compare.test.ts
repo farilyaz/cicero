@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { compare, sheetsIn, type Check } from "../lib/compare.ts";
+import { parseFile } from "../lib/parse-files.ts";
+
+const sheets = async (files: Record<string, string>) => sheetsIn((await Promise.all(Object.entries(files).map(async ([name, body], d) =>
+  (await parseFile(name, Buffer.from(body), "evidence")).parts.map((p, i) => ({ ...p, id: d * 10_000 + i, document_id: String(d), name }))))).flat());
+const check = (c: Partial<Check>): Check => ({ purpose: "", a: 1, b: 2, match: [{ a: "Name", b: "User" }], find: "rows_with_match", where: [], ...c });
+const w = (side: "a" | "b", column: string, is: Check["where"][number]["is"], values: string[] = [], column2: Check["where"][number]["column2"] = null) => ({ side, column, is, values, column2 });
+
+const staff = "Name,Start,Left\nAnn Smith,2020-01-06,2026-03-01\nBo Li,2021-02-01,\nCy Ek,2022-05-09,2026-04-30\nJosé Díaz,2019-09-02,2026-06-15\nDee Fox,2023-01-09,2026-07-01";
+const accounts = "User,Status,Last login\n\"Smith, Ann\",Active,2026-08-02\nbo li,Active,2026-12-01\nCy Ek,Disabled,2026-04-29\nJose Diaz,Active,2026-06-01\nZed Oh,Active,2026-12-01";
+
+test("leavers with active accounts are found, whatever the name format", async () => {
+  const s = await sheets({ "staff.csv": staff, "accounts.csv": accounts });
+  const t = compare(check({ where: [w("a", "Left", "filled"), w("b", "Status", "one_of", ["Active"])] }), s, "2026-12-25")!;
+  assert.match(t, /the 4 of 5 rows where staff.csv: Left is filled in\. 3 of them appear in accounts.csv at all/);
+  assert.match(t, /Result: 2 rows have a matching row where accounts.csv: Status is “Active”/);
+  assert.match(t, /Row 2: Name: Ann Smith; .* ↔ accounts.csv row 2: User: Smith, Ann; Status: Active/);
+  assert.match(t, /Row 5: Name: José Díaz/);
+  assert.ok(!/Cy Ek|Bo Li/.test(t));
+  const late = compare(check({ where: [w("b", "Last login", "after", [], { side: "a", column: "Left" })] }), s, "2026-12-25")!;
+  assert.match(late, /Result: 1 row has/); assert.match(late, /Ann Smith/);
+});
+
+test("rows missing from the other table are listed, and unrelated tables say nothing", async () => {
+  const s = await sheets({ "staff.csv": staff, "accounts.csv": accounts, "rooms.csv": "Room,Key holder\nA,Reception\nB,Security\nC,Reception" });
+  const t = compare(check({ find: "rows_without_match", where: [w("a", "Left", "blank")] }), s, "2026-12-25")!;
+  assert.match(t, /Result: 0 rows have no matching row/);
+  assert.match(compare(check({ find: "rows_without_match" }), s, "2026-12-25")!, /Result: 1 row has no matching row\.\n- Row 6: Name: Dee Fox/);
+  assert.equal(compare(check({ b: 3, match: [{ a: "Name", b: "Key holder" }], find: "rows_without_match" }), s, "2026-12-25"), null);
+});
+
+test("two columns of one table can be checked together", async () => {
+  const s = await sheets({ "incidents.csv": "No,Due,Closed,Hours\n1,2026-02-01,2026-01-20,4\n2,2026-03-01,,50\n3,2027-02-01,,3\n4,soon,,7" });
+  const t = compare(check({ b: null, match: [], where: [w("a", "Due", "before", ["audit_date"]), w("a", "Closed", "blank")] }), s, "2026-12-25")!;
+  assert.match(t, /Due is before 2026-12-25 and Closed is blank\. 1 of 4 rows fit/);
+  assert.match(t, /- Row 3: No: 2; Due: 2026-03-01; Closed: \(blank\)/);
+  assert.match(t, /could not be read: row 5/);
+  assert.match(compare(check({ b: null, match: [], where: [w("a", "Hours", "above", ["24"])] }), s, "2026-12-25")!, /1 of 4 rows fit/);
+});
+
+test("a check that names something that isn't there is dropped", async () => {
+  const s = await sheets({ "staff.csv": staff, "accounts.csv": accounts });
+  for (const c of [check({ a: 9 }), check({ b: 7 }), check({ b: 1 }), check({ match: [] }), check({ match: [{ a: "Nme", b: "User" }] }), check({ where: [w("b", "Role", "filled")] }),
+    check({ where: [w("a", "Left", "before", ["whenever"])] }), check({ where: [w("b", "Status", "one_of")] }), check({ b: null, match: [], where: [w("b", "Status", "filled")] })]) assert.equal(compare(c, s, "2026-12-25"), null);
+});

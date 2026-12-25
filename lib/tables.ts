@@ -21,7 +21,9 @@ export function findTable(rows: Row[]): Table | null {
   const head = rows[at].cells, wide = filled(head);
   const records: Row[] = [], notes: number[] = [];
   for (const r of rows.slice(at + 1)) {
-    if (head.filter((h, i) => h && r.cells[i]).length >= Math.max(2, wide * 0.4)) records.push(r); else notes.push(r.n);
+    const has = head.filter((h, i) => h && r.cells[i]).length;
+    // With two columns, a name with nothing beside it is a record with a gap, not a footnote.
+    if (has >= Math.max(2, wide * 0.4) || (wide === 2 && has === 1 && r.cells[head.findIndex(Boolean)])) records.push(r); else notes.push(r.n);
   }
   return records.length >= 3 ? { head, rows: records, notes } : null;
 }
@@ -33,7 +35,7 @@ const iso = (y: number, m: number, d: number) => {
 };
 
 /** Reads a column of dates. 03/04/2026 is only read when another row settles whether days or months come first. */
-function dateReader(values: string[]): (v: string) => string | null {
+export function dateReader(values: string[]): (v: string) => string | null {
   let first = false, second = false;
   for (const v of values) {
     const m = /^(\d{1,2})[/.-](\d{1,2})[/.-]\d{4}$/.exec(v);
@@ -53,9 +55,9 @@ function dateReader(values: string[]): (v: string) => string | null {
 }
 
 const asNumber = (v: string) => (/^-?[\d,]*\.?\d+%?$/.test(v) ? Number(v.replace(/[,%]/g, "")) : NaN);
-const count = (n: number) => n.toLocaleString("en-GB");
-const some = (ns: number[], most = 12) => `row${ns.length === 1 ? "" : "s"} ${ns.slice(0, most).join(", ")}${ns.length > most ? ` and ${count(ns.length - most)} more` : ""}`;
-const short = (v: string) => (v.length > 40 ? `${v.slice(0, 39)}…` : v).replace(/\s+/g, " ");
+export const count = (n: number) => n.toLocaleString("en-GB");
+export const some = (ns: number[], most = 12) => `row${ns.length === 1 ? "" : "s"} ${ns.slice(0, most).join(", ")}${ns.length > most ? ` and ${count(ns.length - most)} more` : ""}`;
+export const short = (v: string) => (v.length > 40 ? `${v.slice(0, 39)}…` : v).replace(/\s+/g, " ");
 
 function describe(name: string, cells: { n: number; v: string }[]): string {
   const has = cells.filter((c) => c.v), empty = cells.filter((c) => !c.v).map((c) => c.n);

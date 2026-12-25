@@ -16,7 +16,18 @@ export type State = {
   logos: { body: string | null; company: string | null }; seq: number;
   /** Who is running the audit right now, and until when that claim holds. */
   lease: { owner: string; until: number; attempts: number };
+  /** What comparing the company's tables showed. Each is stored as a part of the first file it is about. */
+  comparisons?: { id: number; documentId: string; documents: string[]; locator: string; text: string }[];
+  /** False until this run has compared the tables. */
+  compared?: boolean;
 };
+
+/** Part numbers from here up belong to comparisons, not to the file's own text. */
+export const COMPARISONS = 9_900;
+export const compared = (s: State): Chunk[] => (s.comparisons ?? []).flatMap((c) => {
+  const doc = s.documents.find((d) => d.id === c.documentId);
+  return doc ? [{ id: c.id, document_id: doc.id, name: doc.name, locator: c.locator, text: c.text }] : [];
+});
 
 const INDEX = "index.json";
 const ID = /^[0-9a-f]{8}$/;
@@ -176,8 +187,8 @@ export async function addDocument(id: string, name: string, bytes: Buffer, kind:
     id: docId, auditId: id, no: 0, name: safe, hash, kind: parsed.kind, size: bytes.length, status: chars || parsed.questions.length ? "ready" : "failed",
     error: chars || parsed.questions.length ? (missed.length ? `No text could be read on page ${missed.join(", ")}. If it matters, upload a clearer copy.` : "") : parsed.scanned.length ? "This scan could not be read. Try a clearer copy." : "No text found in this file.", pages: parsed.pages, chars, docType: "", summary: "", createdAt: now(), questions: parsed.questions.length,
   };
-  // Each part is numbered within its file, up to 9,999.
-  if (parts.length > 9_999) throw new UserError("This file holds more text than Cicero can read. Split it into smaller files.");
+  // Each part is numbered within its file.
+  if (parts.length > COMPARISONS) throw new UserError("This file holds more text than Cicero can read. Split it into smaller files.");
   if (parts.length) await writeJson(textKey(id, docId), parts, null);
   try {
     await edit(id, (s) => {
@@ -199,6 +210,7 @@ export async function removeDocument(id: string, docId: string) {
     s.documents = s.documents.filter((d) => d.id !== docId);
     s.questions = s.questions.filter((q) => q.documentId !== docId);
     s.findings = s.findings.filter((f) => f.documentId !== docId);
+    s.comparisons = s.comparisons?.filter((c) => !c.documents.includes(docId));
     note(s, "You", `Removed ${doc.name}`);
   });
   await remove([textKey(id, docId)]);
@@ -212,7 +224,7 @@ export async function documentText(id: string, doc: Doc): Promise<Chunk[]> {
   if (!r) throw new UserError(`The stored text of ${doc.name} is missing. Remove that file and upload it again.`);
   return r.data.map((c, i) => ({ ...c, id: doc.no * 10_000 + i, document_id: doc.id, name: doc.name }));
 }
-export const allText = async (s: State) => (await Promise.all(s.documents.map((d) => documentText(s.audit.id, d)))).flat();
+export const allText = async (s: State) => [...(await Promise.all(s.documents.map((d) => documentText(s.audit.id, d)))).flat(), ...compared(s)];
 
 export async function saveLogo(id: string, which: "body" | "company", bytes: Buffer | null) {
   let uri: string | null = null;
