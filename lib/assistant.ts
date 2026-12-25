@@ -8,6 +8,7 @@ import { renderChunks, searcher } from "./evidence.ts";
 import { frameworks, getFramework } from "./frameworks/index.ts";
 import { addUsage, UserError, client, explain, modelId } from "./llm.ts";
 import { metered } from "./spend.ts";
+import { followUp } from "./follow-up.ts";
 import { auditTypes, closingTopics, countVerdicts, openingTopics, outcomeOf, outcomes, profileFields, progress, stillNeeded, verdicts, type Finding, type Verdict } from "./types.ts";
 
 export type AssistantEvent =
@@ -72,6 +73,11 @@ const tools = {
     send({ type: "navigate", path: `/audits/${audit.id}` });
     return { id: audit.id, next: "The user now needs to upload documents on the Documents tab." };
   }),
+  start_follow_up: tool("Start a new audit from a finished one and open it, for a yearly or surveillance visit. It copies the company details, files and requirements, opens every result again and later shows progress since the earlier audit, which stays as it is. To check the same audit again, use start_audit.", z.object({ audit_id: auditId }), (a) => "Started a follow-up audit", async (a, send) => {
+    const audit = await followUp(a.audit_id, "Assistant");
+    send({ type: "navigate", path: `/audits/${audit.id}` });
+    return { id: audit.id, type: audit.auditType, next: "The user should remove files that are out of date and add this period's records, then run the audit." };
+  }),
   start_audit: tool("Start or continue the audit agents. Runs in the background and spends API credit. On a finished audit, gaps_only keeps results that passed and checks the rest again, which suits newly added documents.", z.object({ audit_id: auditId, gaps_only: z.boolean() }), (a) => (a.gaps_only ? "Started a check of the gaps" : "Started the audit"), async (a, _, origin) => { await startAudit(a.audit_id, "Assistant", a.gaps_only); await kick(origin, a.audit_id); return "Started."; }),
   stop_audit: tool("Stop a running audit. It can be continued later.", z.object({ audit_id: auditId }), () => "Stopped the audit", async (a) => { await stopAudit(a.audit_id); return "Stopped."; }),
   update_finding: tool("Change the verdict or text of one or more requirements. Every one in refs gets the same values, so change texts that differ in separate calls. Use only when the user asks for that change. Null keeps the current value.", z.object({ audit_id: auditId, refs: z.array(z.string()), verdict: z.enum(verdictKeys).nullable(), comment: z.string().nullable(), gap: z.string().nullable(), recommendation: z.string().nullable() }), (a) => `Updated ${some(a.refs)}`, async (a) => {
@@ -120,7 +126,7 @@ const tools = {
     return "Opened.";
   }),
 };
-const changes = new Set(["create_audit", "start_audit", "stop_audit", "update_finding", "assign_action", "update_details", "rename_audit", "record_meetings"]);
+const changes = new Set(["create_audit", "start_follow_up", "start_audit", "stop_audit", "update_finding", "assign_action", "update_details", "rename_audit", "record_meetings"]);
 
 const specs: OpenAI.Responses.Tool[] = Object.entries(tools).map(([name, t]) => {
   const { $schema: _, ...parameters } = z.toJSONSchema(t.schema) as Record<string, unknown>;

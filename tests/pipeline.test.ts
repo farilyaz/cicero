@@ -557,3 +557,43 @@ test("progress tells a closed gap from one that was ruled out, and a new failure
   assert.deepEqual([refs(p.closed), refs(p.excluded), refs(p.worse), refs(p.open)], [["NE>C", "NC_MAJOR>O"], ["NC_MINOR>NA"], ["NE>NC_MINOR", "C>NE", "NC_MINOR>NC_MAJOR"], ["NC_MAJOR>NC_MINOR", "NC_MINOR>NE"]]);
   assert.equal(progress([f("PENDING", "C")]).compared, false, "a first check has nothing to compare with");
 });
+
+test("a follow-up starts from a finished audit and leaves it untouched", async () => {
+  const { followUp } = await import("../lib/follow-up.ts");
+  const { id } = await store.createAudit({ framework: "iso27001", company: "Larkfield Analytics Ltd", auditType: "Stage 2 audit" });
+  await add(id, "policy.md", "Approved by Mara Oduya, Chief Executive, on 12 January 2026.");
+  const backup = await add(id, "backup.md", "A restore test is carried out every six months.");
+  await add(id, "q.xlsx", await sheet([["Ref", "Question"], ["1", "Is there a policy?"], ["2", "Are backups tested?"], ["3", "Is access reviewed?"]]), "questionnaire");
+  await assert.rejects(followUp(id), /Finish this audit/);
+  await agents.startAudit(id); await agents.runSlice(id);
+  let s = await state(id);
+  const of = (x: typeof s, ref: string) => x.findings.find((f) => f.ref === ref)!;
+  await store.updateFindings(id, [of(s, "A.7.1").id], { verdict: "NA", comment: "No premises." }, "you");
+  await store.updateFindings(id, [of(s, "A.7.2").id], { verdict: "C", comment: "Seen on site." }, "you");
+  await store.setActions(id, [of(s, "A.8.5").id], { owner: "Priya", due: "2027-02-01" });
+  await store.updateAudit(id, { profile: { address: "1 Mill Lane", auditDate: "2026-12-01", nextAuditType: "1st surveillance audit", nextAuditDate: "2027-12-01", attendees: [{ name: "Mara", designation: "CEO" }] } });
+  const before = JSON.stringify(await state(id));
+
+  const next = await followUp(id);
+  assert.notEqual(next.id, id);
+  let n = await state(next.id);
+  assert.deepEqual([n.audit.auditType, n.audit.run.status, n.audit.run.previous, n.audit.conclusion], ["1st surveillance audit", "idle", (await state(id)).audit.run.finishedAt, null]);
+  const p = n.audit.profile;
+  assert.deepEqual([p.address, p.auditDate, p.nextAuditType, p.nextAuditDate, p.attendees], ["1 Mill Lane", "", "", "", []], "company details stay, details of the visit do not");
+  assert.deepEqual([of(n, "A.7.1").verdict, of(n, "A.7.1").comment, of(n, "A.7.2").verdict, of(n, "A.7.2").comment, of(n, "A.7.2").prior], ["NA", "No premises.", "PENDING", "", "C"]);
+  assert.ok(n.findings.every((f) => f.auditId === next.id && !f.evidence.length && !f.gap && f.prior && f.prior !== "PENDING"));
+  assert.equal(of(n, "A.8.5").action?.owner, "Priya");
+  assert.ok(n.questions.length === 3 && n.questions.every((q) => !q.answer && !q.status && !q.evidence.length));
+
+  await store.removeDocument(next.id, backup.id);
+  await add(next.id, "mfa.md", "Multi-factor authentication is mandatory for all staff.");
+  await agents.startAudit(next.id); await agents.runSlice(next.id);
+  n = await state(next.id);
+  assert.equal(n.audit.run.status, "done");
+  assert.equal(n.audit.run.previous, (await state(id)).audit.run.finishedAt);
+  assert.deepEqual([of(n, "A.8.5").prior, of(n, "A.8.5").verdict, of(n, "A.8.13").prior, of(n, "A.8.13").verdict], ["NE", "O", "C", "NE"], "progress is measured against the earlier audit");
+  assert.equal(JSON.stringify(await state(id)), before, "the earlier audit has not changed");
+  await store.deleteAudit(next.id);
+  s = await state(id);
+  assert.equal((await store.textsOf(id, s.documents.filter((d) => d.chars))).filter((t) => t.length).length, s.documents.filter((d) => d.chars).length, "deleting the follow-up leaves the earlier files");
+});

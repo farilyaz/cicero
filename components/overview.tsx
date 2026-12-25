@@ -19,15 +19,17 @@ export function Overview({ data, counts, go }: { data: AuditDetail; counts: Coun
   const problems = failures(findings);
   const sections = [...new Set(findings.map((f) => f.section))];
 
-  if (run.status === "idle" && counts.PENDING === total) return (
+  if (run.status === "idle" && counts.PENDING + (run.previous ? counts.NA : 0) === total) return (
     <div className="space-y-10">
     <div className="max-w-xl">
-      <h2 className="text-xl font-semibold">{documents.length ? "Ready to run" : "Start with the documents"}</h2>
-      <p className="mt-2 text-soft">{documents.length
+      <h2 className="text-xl font-semibold">{run.previous ? "Bring the files up to date" : documents.length ? "Ready to run" : "Start with the documents"}</h2>
+      <p className="mt-2 text-soft">{run.previous
+        ? `This follow-up starts with ${documents.length === 1 ? "the file" : `the ${documents.length} files`} from the last audit. Remove any that are out of date and add this period’s records, or old evidence will be accepted again. Then run the audit to see what has changed.`
+        : documents.length
         ? `${documents.length} ${documents.length === 1 ? "file is" : "files are"} uploaded. Add anything else that shows how the company works, then run the audit.`
         : audit.framework === "custom" ? "Upload an Excel sheet of questions, which become the requirements, along with the company’s policies and records."
         : "Upload policies, procedures, records, registers and any question sheets. Records matter as much as policies: they show the work was really done."}</p>
-      {documents.length ? null : <button className="btn btn-primary mt-5" onClick={() => go("documents")}>Upload documents</button>}
+      {documents.length && !run.previous ? null : <button className={`btn mt-5 ${documents.length ? "" : "btn-primary"}`} onClick={() => go("documents")}>{documents.length ? "Review the files" : "Upload documents"}</button>}
     </div>
     <Gather framework={audit.framework} />
     </div>

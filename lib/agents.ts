@@ -158,7 +158,8 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
       const made = new Set(s.comparisons?.map((c) => c.id));
       const sound = (x: { evidence: { documentId: string; chunkId: number }[] }) => x.evidence.every((e) => files.has(e.documentId) && (e.chunkId % 10_000 < store.COMPARISONS || made.has(e.chunkId)));
       for (const f of s.findings) {
-        f.prior = f.verdict;
+        // A follow-up starts with every result open and already knows the earlier ones.
+        if (f.verdict !== "PENDING") f.prior = f.verdict;
         f.failed = f.home = undefined;
         if (f.source === "you" || f.source === "assistant") continue;
         // A result that already passed stays, unless the file it relied on is gone.
@@ -184,7 +185,7 @@ export async function startAudit(id: string, actor = "You", gapsOnly = false) {
     s.audit.conclusion = null;
     s.audit.requests = undefined;
     s.audit.run = {
-      status: "running", startedAt: new Date().toISOString(), finishedAt: "", error: "", usage: resume ? run.usage : { ...emptyUsage }, previous: resume ? run.previous : run.finishedAt || undefined,
+      status: "running", startedAt: new Date().toISOString(), finishedAt: "", error: "", usage: resume ? run.usage : { ...emptyUsage }, previous: resume ? run.previous : run.finishedAt || run.previous,
       // Files may have been added since, so every stage looks again for work it has not done.
       stages: resume ? run.stages.map((x) => ({ ...x, status: "waiting" as const })) : stageKeys.map((key) => ({ key, status: "waiting", done: 0, total: 0 })),
     };

@@ -109,6 +109,12 @@ try {
   assert.match(await pdfText((await ok(`${at}/report`)).bytes), /PROGRESS SINCE THE PREVIOUS CHECK \(\d\d\/\d\d\/\d{4}\).*Still open/);
   await refused(/Type a message/, "/api/assistant", "POST", { message: " " });
 
+  on("follow-up audit");
+  const later = (await ok(`${at}/follow-up`, "POST")).json, fresh = (await ok(`/api/audits/${later.id}`)).json;
+  assert.ok(fresh.audit.run.status === "idle" && fresh.audit.run.previous && fresh.documents.length && fresh.findings.every((f) => f.verdict === "PENDING" || f.verdict === "NA"));
+  await refused(/Finish this audit/, `/api/audits/${later.id}/follow-up`, "POST");
+  await ok(`/api/audits/${later.id}`, "DELETE");
+
   on("tampered requests");
   for (const [path, method, bodies] of [
     [`${at}/findings/1`, "PATCH", [null, {}, [], { verdict: "constructor" }, { verdict: ["C"] }, { comment: 5 }]], [`${at}/findings/1/action`, "PUT", [null, {}, { due: 5 }, { fixed: "yes" }]],

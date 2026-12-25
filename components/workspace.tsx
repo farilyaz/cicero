@@ -23,6 +23,7 @@ export function Workspace({ id }: { id: string }) {
   // Keeps the report form alive on other tabs while it holds unsaved edits.
   const [edited, setEdited] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [starting, setStarting] = useState(false);
   const status = data?.audit.run.status, shown = params.get("tab"), ready = !!data;
   const bar = useRef<HTMLDivElement>(null);
   // On a phone the tabs are wider than the screen.
@@ -54,6 +55,11 @@ export function Workspace({ id }: { id: string }) {
     setProblem(""); setAsking(false);
     try { await call(`/api/audits/${id}/run${only}`, method); if (method === "POST") go("overview"); refreshAll(); } catch (e) { setProblem((e as Error).message); }
   };
+  const follow = async () => {
+    setProblem(""); setStarting(true);
+    try { const next = await call<{ id: string }>(`/api/audits/${id}/follow-up`, "POST"); setAsking(false); refreshAll(); router.push(`/audits/${next.id}`); } catch (e) { setProblem((e as Error).message); }
+    setStarting(false);
+  };
   const gaps = findings.filter((f) => f.source === "agent" && f.verdict !== "C" && f.verdict !== "NA").length;
   const added = documents.filter((d) => audit.run.finishedAt && d.createdAt > audit.run.finishedAt).length;
   const resumable = ["stopped", "failed"].includes(audit.run.status);
@@ -74,8 +80,12 @@ export function Workspace({ id }: { id: string }) {
       {asking ? (
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-lg bg-wash px-4 py-3 text-sm">
           <p className="w-full max-w-prose">{gaps ? `${gaps} ${gaps === 1 ? "requirement has" : "requirements have"} not fully passed. Checking only those keeps the results that did. ` : ""}Results you changed yourself are always kept.</p>
+          <div className="flex w-full flex-wrap gap-3">
           {gaps ? <button className="btn btn-primary" onClick={() => run("POST", "?gaps")}>Check gaps only</button> : null}
           <button className={gaps ? "btn" : "btn btn-primary"} onClick={() => run("POST")}>Check everything</button><button className="btn" onClick={() => setAsking(false)}>Cancel</button>
+          </div>
+          <p className="w-full border-t border-line pt-3">Next visit, or a new year? Start a follow-up. It makes a new audit with the same company and files, and leaves this one as it is.</p>
+          <button className="btn" disabled={starting} onClick={follow}>{starting ? "Starting…" : "Start a follow-up audit"}</button>
         </div>
       ) : null}
       {added && status === "done" && !asking ? <p className="mt-4 rounded-lg bg-wash px-4 py-3 text-sm">{added === 1 ? "1 file was" : `${added} files were`} added since the last run. Run again to use {added === 1 ? "it" : "them"}.</p> : null}
