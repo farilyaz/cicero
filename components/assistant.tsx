@@ -1,16 +1,16 @@
 "use client";
-import { ArrowUp, Check, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, Download, Square, Trash2, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { AssistantEvent } from "@/lib/assistant";
 import type { Run } from "@/lib/types";
-import { refreshAll } from "./client";
+import { call, refreshAll } from "./client";
 
-type Part = { type: "text"; text: string } | { type: "action"; label: string } | { type: "error"; text: string };
+type Part = { type: "text"; text: string } | { type: "action"; label: string } | { type: "error"; text: string } | (Extract<AssistantEvent, { type: "offer" }> & { done?: string });
 type Message = { role: "user" | "assistant"; parts: Part[] };
 
 const SAVED = "cicero:chat";
-const plain = (m: Message) => ({ role: m.role, content: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "action" ? `[Done: ${p.label}]\n` : "")).join("").trim() });
+const plain = (m: Message) => ({ role: m.role, content: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "action" ? `[Done: ${p.label}]\n` : p.type === "offer" ? `[Button shown to ${p.does}: ${p.label}. ${p.done || "Not pressed yet"}]\n` : "")).join("").trim() });
 
 /** Bold, code and lists only. Rendered as React text, so model output can never inject HTML. */
 function Rich({ text }: { text: string }) {
@@ -35,6 +35,19 @@ export function Assistant({ status, focus, onClose }: { status?: Run["status"]; 
   useEffect(() => { try { setMessages(JSON.parse(sessionStorage.getItem(SAVED) ?? "[]")); } catch { setMessages([]); } }, []);
   useEffect(() => { if (messages && !busy) sessionStorage.setItem(SAVED, JSON.stringify(messages.slice(-40))); }, [messages, busy]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages]);
+
+  /** Only this site's own addresses, for exactly one audit or file. */
+  const allowed = (o: { does: string; url: string }) => (o.does === "delete" ? /^\/api\/audits\/[\da-f]{8}(\/documents\/[\da-f]{12})?$/ : /^\/api\/audits\/[\da-f]{8}\/(report\?(download|format=\w+)|copy|documents\/[\da-f]{12}\?filled)$/).test(o.url);
+  const settle = (i: number, j: number, done: string) => setMessages((all) => (all ?? []).map((m, a) => (a === i ? { ...m, parts: m.parts.map((p, b) => (b === j && p.type === "offer" ? { ...p, done } : p)) } : m)));
+  async function press(i: number, j: number, o: { url: string }) {
+    settle(i, j, "Deleting…");
+    try {
+      await call(o.url, "DELETE");
+      settle(i, j, "Deleted");
+      if (path === o.url.replace("/api", "")) router.push("/");
+      refreshAll();
+    } catch (e) { settle(i, j, `Not deleted. ${(e as Error).message}`); }
+  }
 
   const inAudit = /^\/audits\/(?!new)/.test(path);
   const ideas = inAudit && status === "idle" ? ["What should I upload first?", "What do policies and records each prove?", "What happens when I run the audit?"]
@@ -91,7 +104,7 @@ export function Assistant({ status, focus, onClose }: { status?: Run["status"]; 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm" aria-live="polite">
         {messages && !messages.length ? (
           <div className="flex min-h-full flex-col justify-end">
-            <p className="mb-3 text-soft">Ask about any audit, or tell me what to do. I can create and run audits, change findings, fill in report details and open pages.</p>
+            <p className="mb-3 text-soft">Ask about any audit, or tell me what to do. I can create and run audits, read files, change findings, fill in report details, open pages and get your downloads ready.</p>
             <ul className="space-y-1.5">{ideas.map((i) => <li key={i}><button onClick={() => send(i)} className="w-full rounded-md border border-line px-3 py-2 text-left hover:border-tyrian hover:bg-tyrian-tint">{i}</button></li>)}</ul>
           </div>
         ) : null}
@@ -102,6 +115,14 @@ export function Assistant({ status, focus, onClose }: { status?: Run["status"]; 
               <div key={i} className="space-y-2">
                 {m.parts.map((p, j) => p.type === "text" ? <Rich key={j} text={p.text} />
                   : p.type === "action" ? <p key={j} className="flex items-start gap-1.5 text-xs text-soft"><Check className="mt-0.5 size-3 shrink-0 text-met" />{p.label}</p>
+                  : p.type === "offer" ? (allowed(p) ? (
+                    <div key={j} className="rounded-md border border-line p-3">
+                      <p className="break-words font-medium">{p.label}</p>
+                      <p className="mt-0.5 text-xs text-soft">{p.note}</p>
+                      {p.done ? <p role="status" className="mt-2 text-xs text-soft">{p.done}</p>
+                        : p.does === "download" ? <a className="btn mt-2" href={p.url} download><Download className="size-4" />Download</a>
+                        : <div className="mt-2 flex gap-2"><button className="btn text-fail" onClick={() => press(i, j, p)}><Trash2 className="size-4" />Delete</button><button className="btn btn-quiet" onClick={() => settle(i, j, "Kept")}>Keep it</button></div>}
+                    </div>) : null)
                   : <p key={j} role="alert" className="rounded-md bg-fail-tint px-3 py-2 text-fail">{p.text}</p>)}
                 {busy && i === messages.length - 1 && m.parts.at(-1)?.type !== "text" ? <p className="pulse text-soft">Working…</p> : null}
               </div>

@@ -53,6 +53,9 @@ function structured(name, input, state) {
 function assistant(input) {
   const last = input[input.length - 1];
   if (last.type === "function_call_output") return { text: `Done. The tool returned ${last.output.length} characters.` };
+  // Tests name the tool to call, with its arguments.
+  const named = /^TOOL (\w+) (\{.*\})$/m.exec(last.content);
+  if (named) return { call: { name: named[1], args: JSON.parse(named[2]) } };
   const page = /\/audits\/(\w{8})/.exec(last.content)?.[1];
   const call = (name, args) => ({ call: { name, args } });
   if (/start|run/i.test(last.content) && page) return call("start_audit", { audit_id: page, gaps_only: /gap/i.test(last.content) });

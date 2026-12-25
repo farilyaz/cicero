@@ -145,39 +145,50 @@ export async function deleteAudit(id: string) {
   await update<AuditListItem[]>(INDEX, [], (list) => { list.splice(0, list.length, ...list.filter((a) => a.id !== id)); });
 }
 
-export async function updateFinding(id: string, findingId: number, o: { verdict?: Verdict; comment?: string; gap?: string; recommendation?: string }, source: "you" | "assistant") {
+export type FindingChange = { verdict?: Verdict; comment?: string; gap?: string; recommendation?: string };
+export const updateFinding = (id: string, findingId: number, o: FindingChange, source: "you" | "assistant") => updateFindings(id, [findingId], o, source);
+
+/** Makes the same change to every one of these requirements, or to none, with a single write. */
+export async function updateFindings(id: string, findingIds: number[], o: FindingChange, source: "you" | "assistant") {
   if (o.verdict && !(o.verdict in verdicts)) throw new UserError("Unknown verdict.");
   let changed = false;
   const s = await edit(id, (s) => {
-    const f = s.findings.find((x) => x.id === findingId);
-    if (!f) throw new UserError("That requirement no longer exists.");
-    const before = f.verdict;
-    f.verdict = o.verdict ?? f.verdict;
-    for (const k of ["comment", "gap", "recommendation"] as const) if (typeof o[k] === "string") f[k] = o[k].trim().slice(0, 4000);
-    f.source = f.verdict === "PENDING" ? "" : source;
-    f.updatedAt = now();
-    changed = before !== f.verdict;
-    note(s, source === "you" ? "You" : "Assistant", changed ? `Changed ${f.ref} from ${verdicts[before].label} to ${verdicts[f.verdict].label}` : `Edited ${f.ref}`);
+    const list = findingIds.map((n) => { const f = s.findings.find((x) => x.id === n); if (!f) throw new UserError("That requirement no longer exists."); return f; });
+    const moved = list.filter((f) => o.verdict && f.verdict !== o.verdict).map((f) => f.ref), from = list[0]?.verdict;
+    for (const f of list) {
+      f.verdict = o.verdict ?? f.verdict;
+      for (const k of ["comment", "gap", "recommendation"] as const) if (typeof o[k] === "string") f[k] = o[k].trim().slice(0, 4000);
+      f.source = f.verdict === "PENDING" ? "" : source;
+      f.updatedAt = now();
+    }
+    changed = moved.length > 0;
+    const named = (refs: string[]) => `${refs.slice(0, 8).join(", ")}${refs.length > 8 ? ` and ${refs.length - 8} more` : ""}`;
+    note(s, source === "you" ? "You" : "Assistant", !changed ? `Edited ${named(list.map((f) => f.ref))}` : list.length === 1 ? `Changed ${moved[0]} from ${verdicts[from].label} to ${verdicts[o.verdict!].label}` : `Changed ${named(moved)} to ${verdicts[o.verdict!].label}`);
   });
   if (changed) await syncIndex(s);
 }
 
 /** Saves who will close a gap. This is separate from the verdict, which only evidence or a reviewer changes. */
-export async function setAction(id: string, findingId: number, o: { owner?: string; due?: string; fixed?: boolean }, actor = "You") {
+export const setAction = (id: string, findingId: number, o: { owner?: string; due?: string; fixed?: boolean }, actor = "You") => setActions(id, [findingId], o, actor);
+export async function setActions(id: string, findingIds: number[], o: { owner?: string; due?: string; fixed?: boolean }, actor = "You") {
   if (o.due && (!/^\d{4}-\d\d-\d\d$/.test(o.due) || Number.isNaN(Date.parse(o.due)))) throw new UserError("Enter the due date as year-month-day.");
   await edit(id, (s) => {
-    const f = s.findings.find((x) => x.id === findingId);
-    if (!f) throw new UserError("That requirement no longer exists.");
-    const old = f.action ?? { owner: "", due: "", fixedOn: "" };
-    const next = {
-      owner: typeof o.owner === "string" ? o.owner.trim().slice(0, 120) : old.owner, due: typeof o.due === "string" ? o.due : old.due,
-      fixedOn: typeof o.fixed === "boolean" ? (o.fixed ? old.fixedOn || now().slice(0, 10) : "") : old.fixedOn,
-    };
-    // One problem has one fix, so every requirement it breaks gets the same owner and date.
-    const all = [f, ...sameFailure(f, s.findings)];
-    for (const x of all) x.action = next.owner || next.due || next.fixedOn ? { ...next } : undefined;
-    const refs = all.map((x) => x.ref).join(", ");
-    note(s, actor, next.fixedOn && !old.fixedOn ? `Marked ${refs} as fixed` : !f.action ? `Cleared the action for ${refs}` : `Assigned ${refs}${next.owner ? ` to ${next.owner}` : ""}${next.due ? `, due ${next.due}` : ""}`);
+    const settled = new Set<number>();
+    for (const n of findingIds) {
+      const f = s.findings.find((x) => x.id === n);
+      if (!f) throw new UserError("That requirement no longer exists.");
+      if (settled.has(n)) continue;
+      const old = f.action ?? { owner: "", due: "", fixedOn: "" };
+      const next = {
+        owner: typeof o.owner === "string" ? o.owner.trim().slice(0, 120) : old.owner, due: typeof o.due === "string" ? o.due : old.due,
+        fixedOn: typeof o.fixed === "boolean" ? (o.fixed ? old.fixedOn || now().slice(0, 10) : "") : old.fixedOn,
+      };
+      // One problem has one fix, so every requirement it breaks gets the same owner and date.
+      const all = [f, ...sameFailure(f, s.findings)];
+      for (const x of all) { x.action = next.owner || next.due || next.fixedOn ? { ...next } : undefined; settled.add(x.id); }
+      const refs = all.map((x) => x.ref).join(", ");
+      note(s, actor, next.fixedOn && !old.fixedOn ? `Marked ${refs} as fixed` : !f.action ? `Cleared the action for ${refs}` : `Assigned ${refs}${next.owner ? ` to ${next.owner}` : ""}${next.due ? `, due ${next.due}` : ""}`);
+    }
   });
 }
 
